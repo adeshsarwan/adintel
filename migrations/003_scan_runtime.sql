@@ -1,0 +1,9 @@
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS region TEXT NOT NULL DEFAULT 'US';
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS fetch_detail_pages BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS decode_creative_previews BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS continue_pipeline BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS options JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS discovered_creatives INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS discovered_landings INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pi_v2_scan_runs ADD COLUMN IF NOT EXISTS warning_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS pi_v2_scan_runs_latest_idx ON pi_v2_scan_runs(started_at DESC, id DESC);

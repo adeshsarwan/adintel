@@ -1,0 +1,126 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{% block title %}Publisher Intelligence{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brandmark">AI</div>
+    <div><strong>AdIntel</strong><span>Publisher Intelligence</span></div>
+  </div>
+  <nav class="side-nav">
+    <a class="nav-home" href="/"><span class="nav-icon">⌂</span><span>Dashboard</span></a>
+
+    <p>LIVE EVIDENCE</p>
+    <a href="/evidence/gallery"><span class="nav-icon">▦</span><span>Creative Gallery</span></a>
+    <a href="/evidence/landing-pages"><span class="nav-icon">↗</span><span>Landing Pages</span></a>
+
+    <p>DERIVED INTELLIGENCE</p>
+    <a href="/intelligence/campaigns"><span class="nav-icon">◎</span><span>Campaigns</span></a>
+    <a href="/intelligence/topics"><span class="nav-icon">#</span><span>Topics</span></a>
+    <a href="/intelligence/story-opportunities"><span class="nav-icon">✦</span><span>Story Opportunities</span></a>
+    <a href="/intelligence/game-opportunities"><span class="nav-icon">◆</span><span>Game Opportunities</span></a>
+
+    <p>OPERATIONS</p>
+    <a href="/operations/scan-runs"><span class="nav-icon">↻</span><span>Scan Runs</span></a>
+    <a href="/operations/pipeline-status"><span class="nav-icon">≋</span><span>Pipeline Status</span></a>
+    <a href="/operations/advertisers"><span class="nav-icon">◉</span><span>Advertisers</span></a>
+    <a href="/operations/settings"><span class="nav-icon">⚙</span><span>Settings</span></a>
+  </nav>
+  <div class="sidebar-foot"><span class="health-dot"></span><div><strong>Local environment</strong><span>PostgreSQL connected</span></div></div>
+</aside>
+
+<main class="main">
+  <header class="topbar">
+    <div><span class="crumb">Publisher Intelligence v2</span><strong class="page-context">Operator Console</strong></div>
+    <button class="primary launch-button" data-open-scan><span>＋</span> Launch Scan</button>
+  </header>
+  {% block content %}{% endblock %}
+</main>
+
+<div class="modal-backdrop" id="scan-modal" hidden>
+  <section class="scan-modal" role="dialog" aria-modal="true" aria-labelledby="scan-modal-title">
+    <div class="scan-modal-head">
+      <div class="modal-symbol">↻</div>
+      <div>
+        <p class="eyebrow">NEW COLLECTION RUN</p>
+        <h2 id="scan-modal-title">Launch advertiser scan</h2>
+        <p>Collect current Google Ads Transparency evidence into the canonical v2 database.</p>
+      </div>
+      <button class="modal-close" type="button" data-close-scan aria-label="Close">×</button>
+    </div>
+
+    <form method="post" action="/scans" id="scan-form">
+      <div class="scan-form-body">
+        <div class="field-block field-featured">
+          <label for="advertiser-input">Advertiser ID or Transparency URL</label>
+          <div class="input-shell"><span class="input-prefix">AR</span><input id="advertiser-input" name="advertiser_input" placeholder="02962269884995600385 or full transparency URL" required></div>
+          <small>Existing advertisers are reused automatically. New advertisers are created when the scan starts.</small>
+          <div class="form-error" hidden>Enter a valid advertiser ID or Google Ads Transparency URL.</div>
+        </div>
+
+        <div class="scan-grid">
+          <div class="field-block">
+            <label for="scan-region">Evidence region</label>
+            <select id="scan-region" name="region">
+              <option value="anywhere" selected>Anywhere</option>
+              <option value="US">United States</option>
+              <option value="GB">United Kingdom</option>
+              <option value="CA">Canada</option>
+              <option value="AU">Australia</option>
+              <option value="IN">India</option>
+            </select>
+            <small>Anywhere collects the advertiser view without a country restriction.</small>
+          </div>
+          <div class="field-block">
+            <label for="ad-limit">Creative limit</label>
+            <div class="number-shell"><input id="ad-limit" type="number" name="ad_limit" value="50" min="1" max="200"><span>ads</span></div>
+            <small>Start with 10 for compatibility checks; use 50 for normal scans.</small>
+          </div>
+        </div>
+
+        <div class="option-section">
+          <div class="section-heading"><div><p class="eyebrow">PIPELINE OPTIONS</p><h3>Choose collection depth</h3></div><span class="recommended-badge">Recommended defaults</span></div>
+          <div class="option-cards">
+            <label class="option-card">
+              <input type="checkbox" name="fetch_detail_pages" checked>
+              <span class="option-check"></span>
+              <span><strong>Fetch detail pages</strong><small>Open each creative detail page to improve evidence coverage.</small></span>
+            </label>
+            <label class="option-card">
+              <input type="checkbox" name="decode_creative_previews" checked>
+              <span class="option-check"></span>
+              <span><strong>Decode creative previews</strong><small>Capture image, video, and preview-source references.</small></span>
+            </label>
+            <label class="option-card option-card-wide">
+              <input type="checkbox" name="continue_pipeline">
+              <span class="option-check"></span>
+              <span><strong>Continue into derived intelligence</strong><small>Run topic, campaign, and opportunity stages after evidence ingestion.</small></span>
+            </label>
+          </div>
+        </div>
+
+        <details class="advanced-panel">
+          <summary><span>Advanced browser options</span><span class="summary-hint">Development controls</span></summary>
+          <div class="advanced-body">
+            <label class="inline-toggle"><input type="checkbox" name="headless" checked><span></span> Run browser headless</label>
+            <p>Disable headless mode only when diagnosing browser navigation or consent screens.</p>
+          </div>
+        </details>
+      </div>
+
+      <div class="scan-modal-actions">
+        <div class="modal-note"><span class="health-dot"></span> A scan run and pipeline stages are created immediately.</div>
+        <div><button type="button" class="secondary" data-close-scan>Cancel</button><button class="primary" type="submit">Launch scan <span>→</span></button></div>
+      </div>
+    </form>
+  </section>
+</div>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

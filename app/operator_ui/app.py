@@ -1,0 +1,141 @@
+from __future__ import annotations
+from pathlib import Path
+from fastapi import FastAPI, Form, HTTPException, Request, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from app.db.migrations import migrate
+from app.db.validation import validate
+from app.operator_ui import queries
+from app.scanner.service import ScanOptions, parse_advertiser, start_scan
+
+ROOT = Path(__file__).resolve().parent
+app = FastAPI(title="Publisher Intelligence v2")
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+templates = Jinja2Templates(directory=ROOT / "templates")
+
+def human_datetime(value):
+    if not value:
+        return "—"
+    return value.astimezone().strftime("%-d-%b-%Y %-I:%M %p")
+
+templates.env.filters["human_datetime"] = human_datetime
+
+@app.on_event("startup")
+def startup():
+    migrate()
+
+
+def render(request: Request, name: str, context: dict):
+    return templates.TemplateResponse(request=request, name=name, context={"request": request, **context})
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request):
+    counts, scans, advertisers = queries.dashboard()
+    return render(request, "dashboard.html", {"counts": counts, "scans": scans, "advertisers": advertisers})
+
+@app.post("/scans")
+def create_scan(advertiser_input: str=Form(...), region: str=Form("anywhere"), ad_limit: int=Form(50),
+                fetch_detail_pages: bool=Form(False), decode_creative_previews: bool=Form(False),
+                continue_pipeline: bool=Form(False), headless: bool=Form(True)):
+    try:
+        parse_advertiser(advertiser_input)
+        scan_id = start_scan(ScanOptions(advertiser_input=advertiser_input, region=region, ad_limit=max(1, min(ad_limit, 200)),
+            fetch_detail_pages=fetch_detail_pages, decode_creative_previews=decode_creative_previews,
+            continue_pipeline=continue_pipeline, headless=headless))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return RedirectResponse(f"/scans/{scan_id}", status_code=303)
+
+@app.get("/scans/{scan_id}", response_class=HTMLResponse)
+def scan_page(request: Request, scan_id: int):
+    run, stages = queries.scan_detail(scan_id)
+    if not run:
+        raise HTTPException(404, "Scan not found")
+    return render(request, "scan.html", {"run": run, "stages": stages})
+
+@app.get("/api/scans/{scan_id}")
+def scan_api(scan_id: int):
+    run, stages = queries.scan_detail(scan_id)
+    if not run:
+        raise HTTPException(404, "Scan not found")
+    return jsonable_encoder({"run": dict(run), "stages": [dict(x) for x in stages]})
+
+@app.get("/advertisers/{advertiser_id}", response_class=HTMLResponse)
+def advertiser_page(request: Request, advertiser_id: str):
+    advertiser, scans, creatives, landings, observations = queries.advertiser_detail(advertiser_id)
+    if not advertiser:
+        raise HTTPException(404, "Advertiser not found")
+    return render(request, "advertiser.html", {"advertiser": advertiser, "scans": scans, "creatives": creatives, "landings": landings, "observations": observations})
+
+@app.get("/validation", response_class=HTMLResponse)
+def validation_page(request: Request):
+    return render(request, "validation.html", {"result": validate()})
+
+LIST_PAGES = {
+    "landing-pages": ("LIVE EVIDENCE", "Landing Pages", "Captured and normalized advertiser destinations with lifecycle and observation state."),
+    "gallery": ("LIVE EVIDENCE", "Creative Gallery", "Image and video evidence in one visual explorer."),
+    "campaigns": ("DERIVED INTELLIGENCE", "Campaigns", "Long-lived internal marketing concepts inferred from linked evidence."),
+    "topics": ("DERIVED INTELLIGENCE", "Topics", "Versioned deterministic topics traceable to creatives and landing pages."),
+    "story-opportunities": ("DERIVED INTELLIGENCE", "Story Opportunities", "Evidence-backed content opportunities for content-arbitrage advertisers."),
+    "game-opportunities": ("DERIVED INTELLIGENCE", "Game Opportunities", "Evidence-backed game and app opportunities for H5 advertisers."),
+    "scan-runs": ("OPERATIONS", "Scan Runs", "Every advertiser collection run with status, limits, and evidence totals."),
+    "pipeline-status": ("OPERATIONS", "Pipeline Status", "Live and historical progress for each scanner and intelligence stage."),
+    "advertisers": ("OPERATIONS", "Advertisers", "Registry of monitored advertisers and their latest evidence activity."),
+}
+
+COLUMNS = {
+
+    "campaigns": [("advertiser_id","Advertiser"),("canonical_title","Campaign"),("latest_scan_status","Status"),("total_observations","Observations"),("distinct_scan_dates","Scan dates"),("last_seen_at","Last seen")],
+    "topics": [("advertiser_id","Advertiser"),("canonical_title","Topic"),("topic_type","Type"),("vertical","Vertical"),("latest_scan_status","Status"),("total_observations","Observations")],
+    "story-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
+    "game-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
+    "scan-runs": [("id","Run"),("status","Status"),("requested_limit","Requested"),("discovered_creatives","Creatives"),("discovered_landings","Landings"),("started_at","Started"),("finished_at","Finished"),("elapsed_seconds","Duration (s)"),("region","Region"),("advertiser_id","Advertiser")],
+    "pipeline-status": [("scan_run_id","Run"),("stage_key","Stage"),("status","Status"),("items_completed","Completed"),("items_total","Total"),("items_failed","Failed"),("last_message","Last message")],
+    "advertisers": [("advertiser_id","Advertiser"),("display_name","Name"),("advertiser_type","Type"),("status","Status"),("first_seen_at","First seen"),("last_seen_at","Last seen")],
+}
+
+def column_defs(kind: str):
+    status_keys = {"status", "latest_scan_status", "capture_status", "download_status"}
+    defs = []
+    for key, label in COLUMNS[kind]:
+        link_prefix = None
+        if key == "advertiser_id":
+            link_prefix = "/advertisers/"
+        elif kind == "scan-runs" and key == "id":
+            link_prefix = "/scans/"
+        defs.append({"key": key, "label": label, "status": key in status_keys, "link_prefix": link_prefix})
+    return defs
+
+@app.get("/evidence/landing-pages", response_class=HTMLResponse)
+def landing_pages_page(request: Request):
+    return render(request, "landing_pages.html", {"rows": queries.landing_pages()})
+
+@app.get("/evidence/gallery", response_class=HTMLResponse)
+def gallery_page(request: Request, type: str = Query("all"), q: str = Query(""), advertiser: str = Query(""), campaign: str = Query("")):
+    filters = {"type": type if type in {"all", "image", "video"} else "all", "q": q.strip(), "advertiser": advertiser.strip(), "campaign": campaign.strip()}
+    return render(request, "gallery.html", {"rows": queries.gallery(**{"asset_type": filters["type"], "search": filters["q"], "advertiser": filters["advertiser"], "campaign": filters["campaign"]}), "filters": filters})
+
+@app.get("/evidence/{kind}", response_class=HTMLResponse)
+def evidence_legacy_redirect(kind: str):
+    if kind in {"creatives", "media", "videos"}:
+        type_filter = "video" if kind == "videos" else ("image" if kind == "media" else "all")
+        return RedirectResponse(f"/evidence/gallery?type={type_filter}", status_code=302)
+    raise HTTPException(404)
+
+@app.get("/intelligence/{kind}", response_class=HTMLResponse)
+def intelligence_listing(request: Request, kind: str):
+    if kind not in {"campaigns", "topics", "story-opportunities", "game-opportunities"}:
+        raise HTTPException(404)
+    section, title, description = LIST_PAGES[kind]
+    return render(request, "listing.html", {"section": section, "title": title, "description": description, "rows": queries.listing(kind), "columns": column_defs(kind), "action_scan": False})
+
+@app.get("/operations/{kind}", response_class=HTMLResponse)
+def operations_listing(request: Request, kind: str):
+    if kind == "settings":
+        return render(request, "listing.html", {"section": "OPERATIONS", "title": "Settings", "description": "Runtime settings are currently sourced from the local .env file.", "rows": [], "columns": [{"key":"setting","label":"Setting","status":False,"link_prefix":None}], "action_scan": False})
+    if kind not in {"scan-runs", "pipeline-status", "advertisers"}:
+        raise HTTPException(404)
+    section, title, description = LIST_PAGES[kind]
+    return render(request, "listing.html", {"section": section, "title": title, "description": description, "rows": queries.listing(kind), "columns": column_defs(kind), "action_scan": kind == "scan-runs"})

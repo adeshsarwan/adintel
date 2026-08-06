@@ -1,49 +1,110 @@
-# Google Ads Lab — Publisher Intelligence v1.2.5
+# Publisher Intelligence v2 Beta 1 — Scan Integration
 
-Focused lifecycle-reporting update built on v1.2.4.
+This build upgrades the canonical PostgreSQL Beta foundation with the first native operator frontend and live scan workflow.
 
-## What v1.2.5 adds
+## Included flow
 
-- Separates **observed in the latest scan** from **retained active within the grace period**.
-- Reports new, re-observed, missing, retained-active, and inactive counts for creatives, landing pages, and topics.
-- Uses **distinct local calendar scan dates** for evergreen evidence. Multiple scans on the same day do not create false longevity.
-- Keeps v1.2.4 landing/creative relationship integrity unchanged.
-- Adds `same_day_only_history` and per-topic `same_day_repeat_only` diagnostics.
+1. Open the frontend.
+2. Launch a scan using an advertiser ID or Google Ads Transparency URL.
+3. Upsert the advertiser into `pi_v2_advertisers`.
+4. Create a distinct `pi_v2_scan_runs` row.
+5. Discover creatives through a Playwright Chromium browser.
+6. Optionally visit creative detail pages and resolve landing/media references.
+7. Write evidence and immutable observations directly to canonical `pi_v2_*` tables.
+8. Poll and display live stage progress.
+9. Inspect advertiser scan history, creative/landing evidence and observations.
+10. Run database validation from CLI or `/validation`.
 
-## Install
+No legacy `pi_*` database is required by the scan path.
+
+## Upgrade the already-installed Beta database
 
 ```bash
-python3 -m venv .venv
+cd /Users/adeshsarwan/Code/google_transparency_debug/adintel_publisher_intelligence_v2_beta1
 source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-chmod 600 .env
-python3 main.py init-db
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python main.py migrate
+python main.py migration-status
+python main.py validate
 ```
 
-## Generate lifecycle reports
+Migration `003_scan_runtime` adds scan-form/runtime fields and preserves the checksums of migrations `001` and `002`.
+
+## Start the frontend
 
 ```bash
-python3 main.py lifecycle-report \
-  --advertiser-id AR02962269884995600385 \
-  --timezone Asia/Kolkata \
-  --output reports/lifecycle_content_v1_2_5.json
+python main.py serve --reload
 ```
+
+Open:
+
+```text
+http://127.0.0.1:8765
+```
+
+## First scan test
+
+Use the Launch Scan modal. Enter either:
+
+```text
+AR02962269884995600385
+```
+
+or a Google Ads Transparency advertiser URL.
+
+Recommended initial settings:
+
+```text
+Region: US
+Ad limit: 10
+Fetch detail pages: enabled
+Decode creative previews: enabled
+Continue pipeline after import: disabled
+```
+
+Begin with 10 rather than 50 to validate browser compatibility and current Google page structure.
+
+After completion:
 
 ```bash
-python3 main.py lifecycle-report \
-  --advertiser-id AR14843291818312859649 \
-  --timezone Asia/Kolkata \
-  --output reports/lifecycle_h5_v1_2_5.json
+python main.py validate
 ```
 
-## Important definitions
+Then open the advertiser page and launch a second scan. Creative and landing entities are reused, while the second scan receives its own immutable observation rows.
 
-- `observed_in_latest_scan`: present in the latest ingested scan.
-- `retained_active_from_history`: absent from the latest scan but still inside the three-missing-scan grace period.
-- `active_within_grace_period`: master record status, not the number visible in the latest capped Google result set.
-- `evergreen_score_v2`: persistence evidence only; it does not prove spend, conversions, or revenue.
+## Important live-scanner status
 
-## Current scope
+Google Ads Transparency is a dynamic external site and may change its DOM, consent flow or anti-automation behaviour. This package contains a real Playwright collector, not a simulated scan, but the first run on your Mac is the required compatibility test. A failed run remains visible with its stage and error message in PostgreSQL and the frontend.
 
-This repository contains the Publisher Intelligence post-scan layer. It stores immutable live evidence for landing pages and creatives, derives content-arbitrage and H5 topics, maintains relationship integrity, and reports lifecycle/persistence metrics across scans.
+The deterministic topic, campaign, asset download and video intelligence processors are intentionally not fabricated in this milestone. When **Continue pipeline after import** is disabled, those stages are shown as skipped. When enabled, they complete with an explicit “processor not configured” message until their engines are added.
+
+## Evidence extraction quality patch
+
+This build tightens live collection before another development scan:
+
+- only `/creative/CR...` detail URLs are accepted as creatives;
+- Google account/navigation routes such as `ServiceLogin` are rejected;
+- landing pages are extracted from CTA-like links and destination attributes, not every page anchor;
+- redirect parameters such as `url`, `q`, `target`, `destination`, and `adurl` are unwrapped;
+- Google interface domains (`safety.google`, `blog.google`, country Google domains, accounts/support/policies) are rejected as advertiser landings;
+- media candidates are constrained to visible creative-sized images and video sources;
+- scan `discovered_landings` now means unique normalized landing pages;
+- extraction diagnostics are stored in `pi_v2_scan_runs.options->extraction_metrics`;
+- `reset-data --yes` truncates development data while preserving migrations.
+
+### Clean rerun
+
+```bash
+python main.py reset-data --yes
+python main.py validate
+python main.py serve --reload
+```
+
+Run 10 creatives first. Acceptance criteria:
+
+- zero invalid creative IDs;
+- zero Google interface landing domains;
+- landing count represents unique normalized destinations;
+- pipeline status reports creatives with destinations and extraction failures;
+- validation remains green.

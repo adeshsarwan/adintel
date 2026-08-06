@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Publisher Intelligence{% endblock %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">{{ section }}</p><h1>{{ title }}</h1><p>{{ description }}</p></div>{% if action_scan %}<button class="primary" data-open-scan>＋ Launch Scan</button>{% endif %}</section>
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">CURRENT DATABASE</p><h2>{{ title }}</h2></div><span class="status">{{ rows|length }} records</span></div>
+<table><thead><tr>{% for column in columns %}<th>{{ column.label }}</th>{% endfor %}</tr></thead><tbody>
+{% for row in rows %}<tr>{% for column in columns %}<td>{% if column.link_prefix and row[column.key] %}<a href="{{ column.link_prefix }}{{ row[column.key] }}">{{ row[column.key] }}</a>{% elif column.status %}<span class="status {{ row[column.key] }}">{{ row[column.key] }}</span>{% else %}{{ row[column.key] if row[column.key] is not none else '—' }}{% endif %}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ columns|length }}" class="empty">No records yet. Evidence and intelligence will appear after scans complete.</td></tr>{% endfor %}
+</tbody></table></section>
+{% endblock %}

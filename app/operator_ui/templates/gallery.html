@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Creative Gallery · Publisher Intelligence{% endblock %}
+{% block content %}
+<section class="page-head gallery-head"><div><p class="eyebrow">LIVE EVIDENCE</p><h1>Creative Gallery</h1><p>Browse collected image and video creatives. Campaign and advertiser remain searchable metadata.</p></div><button class="primary" data-open-scan>＋ Launch Scan</button></section>
+
+<section class="panel gallery-shell">
+  <form method="get" class="gallery-toolbar">
+    <div class="gallery-toolbar-top">
+      <div>
+        <h2>All creatives</h2>
+        <p><strong>{{ rows|length }}</strong> items in the current view</p>
+      </div>
+      <div class="gallery-actions">
+        <div class="segmented" role="group" aria-label="Media type">
+          <button name="type" value="all" class="segment {% if filters.type == 'all' %}active{% endif %}">All</button>
+          <button name="type" value="image" class="segment {% if filters.type == 'image' %}active{% endif %}">Images</button>
+          <button name="type" value="video" class="segment {% if filters.type == 'video' %}active{% endif %}">Videos</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="gallery-filterbar">
+      <label class="gallery-search">
+        <span>⌕</span>
+        <input type="search" name="q" value="{{ filters.q }}" placeholder="Search creative, source, campaign or advertiser">
+      </label>
+      <label class="compact-filter">
+        <span>Campaign</span>
+        <input type="search" name="campaign" value="{{ filters.campaign }}" placeholder="Any campaign">
+      </label>
+      <label class="compact-filter">
+        <span>Advertiser</span>
+        <input type="search" name="advertiser" value="{{ filters.advertiser }}" placeholder="Any advertiser">
+      </label>
+      <button class="primary filter-apply" type="submit">Apply</button>
+      {% if filters.q or filters.campaign or filters.advertiser or filters.type != 'all' %}<a class="clear-filters" href="/evidence/gallery">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  <div class="photo-grid">
+  {% for row in rows %}
+    {% set preview = row.thumbnail_path or row.local_path or row.source_url %}
+    <article class="photo-card" tabindex="0">
+      <div class="photo-frame {{ row.asset_type }}">
+        {% if row.asset_type == 'video' %}
+          {% if row.local_path %}
+            <video controls preload="metadata" poster="{{ row.thumbnail_path or '' }}"><source src="/{{ row.local_path }}"></video>
+          {% elif row.source_url %}
+            <video controls preload="metadata"><source src="{{ row.source_url }}"></video>
+          {% else %}<div class="media-placeholder">▶</div>{% endif %}
+        {% elif preview %}
+          <img src="{% if row.thumbnail_path or row.local_path %}/{{ preview }}{% else %}{{ preview }}{% endif %}" alt="Creative {{ row.creative_ids or row.asset_key }}" loading="lazy" onerror="this.closest('.photo-frame').classList.add('broken')">
+        {% else %}<div class="media-placeholder">No preview</div>{% endif %}
+
+        <div class="photo-badges">
+          <span class="type-badge">{{ row.asset_type }}</span>
+          {% if row.duration_seconds %}<span class="duration-badge">{{ '%.1f'|format(row.duration_seconds) }}s</span>{% endif %}
+        </div>
+
+        <div class="photo-overlay">
+          <div>
+            <strong>{{ row.creative_ids or 'Unlinked creative' }}</strong>
+            {% if row.campaign_titles %}<span>{{ row.campaign_titles }}</span>{% endif %}
+          </div>
+          {% if row.source_url %}<a href="{{ row.source_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open source">↗</a>{% endif %}
+        </div>
+      </div>
+      <div class="photo-meta">
+        <div class="photo-title-row">
+          <strong title="{{ row.creative_ids or row.asset_key }}">{{ row.creative_ids or 'Unlinked creative' }}</strong>
+          <span class="status {{ row.download_status }}">{{ row.download_status }}</span>
+        </div>
+        {% if row.campaign_titles %}<p class="photo-campaign">{{ row.campaign_titles }}</p>{% endif %}
+        <div class="photo-submeta">
+          <span>{% if row.width and row.height %}{{ row.width }} × {{ row.height }}{% else %}{{ row.asset_type|title }}{% endif %}</span>
+          <span>{{ row.last_seen_at|human_datetime }}</span>
+        </div>
+        <div class="photo-advertiser" title="{{ row.advertiser_id }}">Advertiser · {{ row.advertiser_id }}</div>
+      </div>
+    </article>
+  {% else %}
+    <div class="empty gallery-empty">No image or video evidence matches these filters.</div>
+  {% endfor %}
+  </div>
+</section>
+{% endblock %}
