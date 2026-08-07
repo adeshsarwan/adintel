@@ -10,6 +10,14 @@ from fastapi.templating import Jinja2Templates
 from app.db.migrations import migrate
 from app.db.validation import validate
 from app.operator_ui import queries
+from app.operator_ui.auth import (
+    SESSION_COOKIE,
+    SESSION_MAX_AGE_SECONDS,
+    authenticate,
+    create_session_cookie,
+    read_session_cookie,
+    require_auth_configured,
+)
 from app.operator_ui.formatters import count_label, human_datetime, human_machine_label
 from app.scanner.service import ScanOptions, parse_advertiser, start_scan
 
@@ -25,11 +33,41 @@ templates.env.filters["count_label"] = count_label
 
 @app.on_event("startup")
 def startup():
+    require_auth_configured()
     migrate()
 
 
 def render(request: Request, name: str, context: dict):
-    return templates.TemplateResponse(request=request, name=name, context={"request": request, **context})
+    return templates.TemplateResponse(
+        request=request,
+        name=name,
+        context={"request": request, "current_user": getattr(request.state, "user_email", None), **context},
+    )
+
+
+def _is_public_path(path: str) -> bool:
+    return path == "/login" or path == "/health" or path.startswith("/static/")
+
+
+def _safe_next(value: str | None) -> str:
+    candidate = (value or "/").strip() or "/"
+    if not candidate.startswith("/") or candidate.startswith("//") or candidate.startswith("/login"):
+        return "/"
+    return candidate
+
+
+@app.middleware("http")
+async def require_operator_session(request: Request, call_next):
+    if _is_public_path(request.url.path):
+        return await call_next(request)
+    user_email = read_session_cookie(request.cookies.get(SESSION_COOKIE))
+    if user_email:
+        request.state.user_email = user_email
+        return await call_next(request)
+    next_url = str(request.url.path)
+    if request.url.query:
+        next_url = f"{next_url}?{request.url.query}"
+    return RedirectResponse(f"/login?{urlencode({'next': next_url})}", status_code=303)
 
 
 RELATIONSHIP_FILTERS = ("advertiser_id", "campaign_key", "topic_key", "landing_key", "story_id")
@@ -74,6 +112,56 @@ def active_filter_chips(path: str, filters: dict[str, str], labels: dict[str, st
             "clear_url": filter_url(path, next_filters),
         })
     return chips
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = Query("/")):
+    if read_session_cookie(request.cookies.get(SESSION_COOKIE)):
+        return RedirectResponse(_safe_next(next), status_code=303)
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"request": request, "next": _safe_next(next), "error": False},
+    )
+
+
+@app.post("/login", response_class=HTMLResponse)
+def login_submit(
+    request: Request,
+    email: str = Form(...),
+    password: str = Form(...),
+    next: str = Form("/"),
+):
+    destination = _safe_next(next)
+    if not authenticate(email, password):
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={"request": request, "next": destination, "error": True},
+            status_code=401,
+        )
+    response = RedirectResponse(destination, status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session_cookie(email.strip()),
+        max_age=SESSION_MAX_AGE_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+    return response
+
+
+@app.get("/logout")
+def logout():
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(SESSION_COOKIE, httponly=True, secure=True, samesite="lax")
+    return response
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -135,7 +223,7 @@ LIST_PAGES = {
 COLUMNS = {
 
     "campaigns": [("canonical_title","Campaign"),("campaign_type","Type"),("creative_count","Creatives"),("landing_count","Landings"),("topic_count","Topics"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
-    "stories": [("canonical_headline","Story"),("source_language","Language"),("landing_count","Landings"),("campaign_count","Campaigns"),("creative_count","Creatives"),("advertiser_count","Advertisers"),("status","Status"),("created_at","Created"),("last_seen_at","Last seen")],
+    "stories": [("canonical_headline","Story"),("generation_status","Generation"),("publication_status","Publication"),("landing_count","Landings"),("campaign_count","Campaigns"),("creative_count","Creatives"),("live_url","Live URL"),("last_seen_at","Last seen")],
     "topics": [("canonical_title","Topic"),("topic_summary","Type / Status"),("landing_count","Landings"),("creative_count","Creatives"),("campaign_count","Campaigns"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
     "story-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
     "game-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],

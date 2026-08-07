@@ -5,6 +5,7 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+*.log
 .DS_Store
 reports/*
 !reports/.gitkeep
@@ -26,4 +27,8 @@ storage/advertisers/*
 !storage/advertisers/.gitkeep
 before_*.dump
 *.dump
+*.key
+*.pem
+.secrets/
+secrets/
 .DS_Store

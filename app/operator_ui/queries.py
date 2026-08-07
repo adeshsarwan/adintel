@@ -37,7 +37,7 @@ def dashboard():
 
 def scan_detail(scan_id: int):
     run = one("SELECT * FROM pi_v2_scan_runs WHERE id=%s", (scan_id,))
-    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'landing_content' THEN 6 WHEN 'story_engine' THEN 7 WHEN 'media_download' THEN 8 WHEN 'video_intelligence' THEN 9 WHEN 'topic_engine' THEN 10 WHEN 'campaign_engine' THEN 11 ELSE 12 END", (scan_id,))
+    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'landing_content' THEN 6 WHEN 'story_engine' THEN 7 WHEN 'story_generation' THEN 8 WHEN 'vexulor_publish' THEN 9 WHEN 'media_download' THEN 10 WHEN 'video_intelligence' THEN 11 WHEN 'topic_engine' THEN 12 WHEN 'campaign_engine' THEN 13 ELSE 14 END", (scan_id,))
     return run, stages
 
 
@@ -313,6 +313,8 @@ def _story_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...
         )""")
         params.append(filter_values["landing_key"])
     return f"""SELECT s.id,s.story_key,s.canonical_headline,s.source_language,s.status,s.generation_status,
+      COALESCE(p.status,'pending') AS publication_status,p.verification_status,p.canonical_url,
+      CASE WHEN p.status='published' AND p.verification_status='verified' THEN p.canonical_url END AS live_url,
       s.created_at,s.last_seen_at,
       COUNT(DISTINCT lsl.landing_key) landing_count,
       COUNT(DISTINCT csl.campaign_key) campaign_count,
@@ -320,11 +322,13 @@ def _story_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...
       COUNT(DISTINCT lsl.advertiser_id) advertiser_count,
       MIN(lsl.advertiser_id) advertiser_id
       FROM pi_v2_stories s
+      LEFT JOIN pi_v2_story_publications p ON p.story_id=s.id
       LEFT JOIN pi_v2_landing_story_links lsl ON lsl.story_id=s.id
       LEFT JOIN pi_v2_campaign_story_links csl ON csl.story_id=s.id
       LEFT JOIN pi_v2_landing_creative_links lcl ON lcl.advertiser_id=lsl.advertiser_id AND lcl.landing_key=lsl.landing_key
       WHERE {' AND '.join(clauses)}
-      GROUP BY s.id,s.story_key,s.canonical_headline,s.source_language,s.status,s.generation_status,s.created_at,s.last_seen_at
+      GROUP BY s.id,s.story_key,s.canonical_headline,s.source_language,s.status,s.generation_status,
+        p.status,p.verification_status,p.canonical_url,s.created_at,s.last_seen_at
       ORDER BY s.last_seen_at DESC LIMIT 500""", tuple(params)
 
 
@@ -391,7 +395,16 @@ def relationship_filter_labels(filters: dict | None = None) -> dict[str, str]:
 
 
 def story_detail(story_id: int):
-    story = one("SELECT * FROM pi_v2_stories WHERE id=%s", (story_id,))
+    story = one(
+        """SELECT s.*,COALESCE(p.status,'pending') AS publication_status,p.deployment_status,
+                  p.verification_status,p.canonical_url,p.git_commit_sha,p.rendered_content_hash,
+                  p.published_at,p.last_verified_at,p.error_message AS publication_error,
+                  CASE WHEN p.status='published' AND p.verification_status='verified' THEN p.canonical_url END AS live_url
+           FROM pi_v2_stories s
+           LEFT JOIN pi_v2_story_publications p ON p.story_id=s.id
+           WHERE s.id=%s""",
+        (story_id,),
+    )
     if not story:
         return None, [], [], [], []
     landings = rows(

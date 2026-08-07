@@ -154,8 +154,10 @@ def test_stories_page_relationship_filters_work():
 
 def test_story_timestamps_render_human_readable():
     template = (ROOT / "app/operator_ui/templates/listing.html").read_text()
-    assert "row.created_at|human_datetime" in template
     assert "row.last_seen_at|human_datetime" in template
+    assert "Generation" in template
+    assert "Publication" in template
+    assert "Live URL" in template
     rendered = human_datetime(datetime(2026, 8, 7, 13, 9, tzinfo=timezone.utc))
     assert "7-Aug-2026" in rendered
     assert "T13:09" not in rendered

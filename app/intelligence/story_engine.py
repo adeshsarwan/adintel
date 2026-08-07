@@ -108,7 +108,16 @@ def run_story_engine(scan_run_id: int, advertiser_id: str, *, generator: StoryGe
             (scan_run_id, advertiser_id),
         )
         rows = [dict(row) for row in cur.fetchall()]
-        stats = {"total": len(rows), "completed": 0, "failed": 0, "warnings": 0, "reused": 0, "new": 0, "generation_failed": 0}
+        stats = {
+            "total": len(rows),
+            "completed": 0,
+            "failed": 0,
+            "warnings": 0,
+            "reused": 0,
+            "new": 0,
+            "generation_failed": 0,
+            "new_story_ids": [],
+        }
         for row in rows:
             if row.get("capture_status") != "captured":
                 stats["warnings"] += 1
@@ -127,6 +136,7 @@ def run_story_engine(scan_run_id: int, advertiser_id: str, *, generator: StoryGe
             else:
                 story_id, generated, generation_failed = _create_story(cur, row, fingerprint, observed_at, generator)
                 stats["new"] += 1
+                stats["new_story_ids"].append(story_id)
                 if generation_failed:
                     stats["generation_failed"] += 1
                     stats["warnings"] += 1
@@ -242,7 +252,7 @@ def _create_story(
         try:
             output = generator.generate(_generation_input(row, fingerprint))
             generated = True
-            generation_status = "completed"
+            generation_status = "generated"
             generation_version = output.generation_version
             values.update(
                 {
@@ -259,7 +269,7 @@ def _create_story(
             )
         except Exception as exc:
             generation_failed = True
-            generation_status = "failed"
+            generation_status = "generation_failed"
             generation_error = str(exc)[:500]
     cur.execute(
         """INSERT INTO pi_v2_stories(
@@ -370,6 +380,10 @@ def _sync_campaign_story_links(cur: Any, advertiser_id: str, campaign_key: str |
 
 
 def _generation_input(row: dict[str, Any], fingerprint: StoryFingerprint) -> StoryGenerationInput:
+    return generation_input_from_row(row, fingerprint)
+
+
+def generation_input_from_row(row: dict[str, Any], fingerprint: StoryFingerprint) -> StoryGenerationInput:
     return StoryGenerationInput(
         source_title=source_title(row),
         page_title=row.get("page_title"),

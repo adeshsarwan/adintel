@@ -37,7 +37,10 @@
 <main class="main">
   <header class="topbar">
     <div><span class="crumb">Publisher Intelligence v2</span><strong class="page-context">Operator Console</strong></div>
-    <button class="primary launch-button" data-open-scan><span>＋</span> Launch Scan</button>
+    <div class="topbar-actions">
+      {% if current_user %}<span class="user-pill">{{ current_user }}</span><a class="secondary logout-link" href="/logout">Logout</a>{% endif %}
+      <button class="primary launch-button" data-open-scan><span>＋</span> Launch Scan</button>
+    </div>
   </header>
   {% block content %}{% endblock %}
 </main>
@@ -99,7 +102,7 @@
             <label class="option-card option-card-wide">
               <input type="checkbox" name="continue_pipeline">
               <span class="option-check"></span>
-              <span><strong>Continue into derived intelligence</strong><small>Run story, topic, and campaign stages after evidence ingestion.</small></span>
+              <span><strong>Continue into derived intelligence</strong><small>Run story generation, Vexulor publishing, topic, and campaign stages after evidence ingestion.</small></span>
             </label>
           </div>
         </div>

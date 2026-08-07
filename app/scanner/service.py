@@ -16,7 +16,9 @@ from app.intelligence.asset_selection import select_primary_assets
 from app.intelligence.campaign_engine import run_campaign_engine
 from app.intelligence.landing_content import capture_landing_content
 from app.intelligence.story_engine import run_story_engine
+from app.intelligence.story_generation_service import generate_story_ids
 from app.intelligence.topic_engine import run_topic_engine
+from app.publishing.publication_service import publish_story_ids
 
 STAGES = [
     ("discovery", "Discovery"),
@@ -26,6 +28,8 @@ STAGES = [
     ("asset_selection", "Asset selection"),
     ("landing_content", "Landing content"),
     ("story_engine", "Stories"),
+    ("story_generation", "Story generation"),
+    ("vexulor_publish", "Vexulor publishing"),
     ("media_download", "Media download"),
     ("video_intelligence", "Video intelligence"),
     ("topic_engine", "Topics"),
@@ -284,6 +288,8 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
         warning_count = 0
         missing_processors = []
         if options.continue_pipeline:
+            story_engine_result: dict[str, Any] = {}
+            story_generation_result: dict[str, Any] = {}
             warning_count += _run_downstream_stage(
                 scan_id,
                 "asset_selection",
@@ -299,11 +305,42 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
             warning_count += _run_downstream_stage(
                 scan_id,
                 "story_engine",
-                lambda: run_story_engine(scan_id, advertiser_id),
+                lambda: _capture_result(story_engine_result, run_story_engine(scan_id, advertiser_id)),
                 lambda result: (
                     f"Mapped {result['mapped']} landing pages to canonical stories; "
                     f"{result['reused']} reused, {result['new']} new"
                 ),
+            )
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "story_generation",
+                lambda: _capture_result(
+                    story_generation_result,
+                    generate_story_ids(
+                        [int(story_id) for story_id in story_engine_result.get("new_story_ids", [])],
+                        require_api_key=False,
+                    ),
+                ),
+                lambda result: _story_generation_message(result),
+                non_blocking=True,
+            )
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "vexulor_publish",
+                lambda: publish_story_ids(
+                    [
+                        int(item["story_id"])
+                        for item in story_generation_result.get("stories", [])
+                        if item.get("status") in {"generated", "skipped"}
+                    ],
+                    commit_message=(
+                        "publish(scan): "
+                        f"run {scan_id} with "
+                        f"{sum(1 for item in story_generation_result.get('stories', []) if item.get('status') in {'generated', 'skipped'})} stories"
+                    ),
+                ),
+                lambda result: _vexulor_publish_message(result),
+                non_blocking=True,
             )
             for key in ("media_download", "video_intelligence"):
                 missing_processors.append(key)
@@ -322,7 +359,7 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 lambda result: f"Derived {result['completed']} advertiser campaign families from {result.get('creatives', result['creative_links'])} creatives",
             )
         else:
-            for key in ("asset_selection", "landing_content", "story_engine", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
+            for key in ("asset_selection", "landing_content", "story_engine", "story_generation", "vexulor_publish", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
                 _stage(scan_id, key, status="skipped", message="Downstream pipeline disabled for this scan")
         _update_lifecycle(scan_id, advertiser_id)
         final_status = "completed_with_warnings" if missing_processors or warning_count else "completed"
@@ -346,9 +383,62 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
         print(traceback.format_exc())
 
 
-def _run_downstream_stage(scan_id: int, key: str, processor: Any, message_builder: Any) -> int:
+def _capture_result(target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    target.clear()
+    target.update(result)
+    return result
+
+
+def _story_generation_message(result: dict[str, Any]) -> str:
+    total = int(result.get("total") or result.get("requested") or 0)
+    generated = int(result.get("generated") or 0)
+    failed = int(result.get("failed") or 0)
+    pending = int(result.get("pending") or 0)
+    if pending and not generated and not failed:
+        return f"No OPENAI_API_KEY configured; {pending} stories left pending"
+    if failed:
+        return f"Generated {generated}/{total} new stories; {failed} generation failures"
+    return f"Generated {generated}/{total} new stories"
+
+
+def _vexulor_publish_message(result: dict[str, Any]) -> str:
+    total = int(result.get("total") or result.get("requested") or 0)
+    published = int(result.get("published") or 0)
+    failed = int(result.get("failed") or 0)
+    if total == 0:
+        return "No generated stories eligible for Vexulor publishing"
+    if failed:
+        return f"Published {published}/{total} generated stories to Vexulor; {failed} verification or publishing failures"
+    return f"Published {published}/{total} generated stories to Vexulor"
+
+
+def _run_downstream_stage(
+    scan_id: int,
+    key: str,
+    processor: Any,
+    message_builder: Any,
+    *,
+    non_blocking: bool = False,
+) -> int:
     _stage(scan_id, key, status="running", message="Running deterministic intelligence processor", active_workers=1)
-    result = processor()
+    try:
+        result = processor()
+    except Exception as exc:
+        if not non_blocking:
+            raise
+        message = f"{type(exc).__name__}: {exc}"
+        _stage(
+            scan_id,
+            key,
+            status="failed",
+            total=0,
+            completed=0,
+            failed=1,
+            warnings=1,
+            message=message[:500],
+            active_workers=0,
+        )
+        return 1
     warnings = int(result.get("warnings") or 0)
     failed = int(result.get("failed") or 0)
     status = "completed_with_warnings" if warnings or failed else "completed"

@@ -7,9 +7,23 @@
   <article><span>Language</span><strong>{{ story.source_language or 'und' }}</strong></article>
   <article><span>Status</span><strong>{{ story.status|human_machine_label }}</strong></article>
   <article><span>Generation</span><strong>{{ story.generation_status|human_machine_label }}</strong></article>
+  <article><span>Publication</span><strong>{{ story.publication_status|human_machine_label }}</strong></article>
   <article><span>Landings</span><strong>{{ landings|length }}</strong></article>
   <article><span>Campaigns</span><strong>{{ campaigns|length }}</strong></article>
   <article><span>Creatives</span><strong>{{ creatives|length }}</strong></article>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><p class="eyebrow">PUBLICATION</p><h2>Vexulor delivery</h2></div></div>
+  <div class="table-scroll"><table><thead><tr><th>Canonical URL</th><th>Git commit</th><th>Published</th><th>Last verified</th><th>Error</th></tr></thead><tbody>
+    <tr>
+      <td>{% if story.live_url %}<a href="{{ story.live_url }}" target="_blank" rel="noopener noreferrer">{{ story.live_url }}</a>{% elif story.canonical_url %}<span class="muted">{{ story.canonical_url }}</span>{% else %}<span class="muted">Pending render</span>{% endif %}</td>
+      <td class="mono">{{ story.git_commit_sha or '—' }}</td>
+      <td>{{ story.published_at|human_datetime }}</td>
+      <td>{{ story.last_verified_at|human_datetime }}</td>
+      <td>{{ story.publication_error or story.generation_error or '—' }}</td>
+    </tr>
+  </tbody></table></div>
 </section>
 
 <section class="panel">
