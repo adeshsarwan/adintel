@@ -11,9 +11,9 @@ This build upgrades the canonical PostgreSQL Beta foundation with the first nati
 5. Discover creatives through a Playwright Chromium browser.
 6. Optionally visit creative detail pages and resolve landing/media references.
 7. Write evidence and immutable observations directly to canonical `pi_v2_*` tables.
-8. When downstream processing is enabled, select primary assets, capture landing content, derive canonical topics, and derive advertiser campaign families.
+8. When downstream processing is enabled, select primary assets, capture landing content, map canonical Stories, derive compatibility topics, and derive advertiser campaign families.
 9. Poll and display live stage progress.
-10. Inspect advertiser scan history, creative/landing evidence, topics, campaigns, and observations.
+10. Inspect advertiser scan history, creative/landing evidence, Stories, topics, campaigns, and observations.
 11. Run database validation from CLI or `/validation`.
 
 No legacy `pi_*` database is required by the scan path.
@@ -30,7 +30,7 @@ python main.py migration-status
 python main.py validate
 ```
 
-Migration `005_deduction_engine` adds landing content evidence storage and campaign legacy audit metadata without editing earlier migrations.
+Migration `006_story_intelligence` adds canonical Stories, local story fingerprints, landing-story mappings, and campaign-story mappings without editing earlier migrations.
 
 ## Start the frontend
 
@@ -78,9 +78,9 @@ Then open the advertiser page and launch a second scan. Creative and landing ent
 
 Google Ads Transparency is a dynamic external site and may change its DOM, consent flow or anti-automation behaviour. This package contains a real Playwright collector, not a simulated scan, but the first run on your Mac is the required compatibility test. A failed run remains visible with its stage and error message in PostgreSQL and the frontend.
 
-When **Continue pipeline after import** is disabled, downstream intelligence stages are shown as skipped. When enabled, deterministic asset selection, landing content capture, topic derivation, and campaign derivation run against PostgreSQL evidence. `media_download` and `video_intelligence` remain non-blocking enrichment stages and may report `not_configured`; their absence does not block topics or campaigns.
+When **Continue pipeline after import** is disabled, downstream intelligence stages are shown as skipped. When enabled, deterministic asset selection, landing content capture, Story detection, topic derivation, and campaign derivation run against PostgreSQL evidence. `media_download` and `video_intelligence` remain non-blocking enrichment stages and may report `not_configured`; their absence does not block Stories, topics, or campaigns.
 
-Topics represent landing-page content intelligence for publisher inventory. Campaigns represent competitor advertiser paid-acquisition and creative strategy intelligence. Campaigns may link to topics, but campaign identity is not derived from topic identity.
+Stories are the canonical publishable content objects. Landing pages are evidence/sources. Campaigns represent competitor advertiser paid-acquisition and creative strategy intelligence. Topics remain transitional/internal compatibility intelligence.
 
 ## Evidence extraction quality patch
 

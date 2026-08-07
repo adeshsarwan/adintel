@@ -9,7 +9,21 @@
   <a class="clear-filters" href="{{ clear_filters_url }}">Clear filters</a>
 </div>
 {% endif %}
-{% if kind == 'campaigns' %}
+{% if kind == 'stories' %}
+<table><thead><tr><th>Story</th><th>Language</th><th>Landings</th><th>Campaigns</th><th>Creatives</th><th>Advertisers</th><th>Status</th><th>Created</th><th>Last seen</th></tr></thead><tbody>
+{% for row in rows %}<tr>
+<td><a href="/intelligence/stories/{{ row.id }}"><strong class="primary-object">{{ row.canonical_headline }}</strong></a></td>
+<td>{{ row.source_language or 'und' }}</td>
+<td><a class="count-link" href="/evidence/landing-pages?story_id={{ row.id }}">{{ row.landing_count|count_label('landing') }}</a></td>
+<td><a class="count-link" href="/intelligence/campaigns?story_id={{ row.id }}">{{ row.campaign_count|count_label('campaign') }}</a></td>
+<td><a class="count-link" href="/evidence/gallery?story_id={{ row.id }}">{{ row.creative_count|count_label('creative') }}</a></td>
+<td><a class="count-link" href="/evidence/landing-pages?story_id={{ row.id }}">{{ row.advertiser_count|count_label('advertiser') }}</a></td>
+<td><span class="status {{ row.status }}">{{ row.status|human_machine_label }} · {{ row.generation_status|human_machine_label }}</span></td>
+<td>{{ row.created_at|human_datetime }}</td>
+<td>{{ row.last_seen_at|human_datetime }}</td>
+</tr>{% else %}<tr><td colspan="9" class="empty">No stories match these filters.</td></tr>{% endfor %}
+</tbody></table>
+{% elif kind == 'campaigns' %}
 <table><thead><tr><th>Campaign</th><th>Type</th><th>Creatives</th><th>Landings</th><th>Topics</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
 {% for row in rows %}<tr>
 <td><strong class="primary-object">{{ row.canonical_title }}</strong></td>

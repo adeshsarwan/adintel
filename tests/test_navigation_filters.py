@@ -106,3 +106,14 @@ def test_gallery_filter_urls_preserve_relationship_filters_with_media_type():
     assert "type=image" in url
     assert "q=banner" in url
     assert "campaign_key=campaign%3A1" in url
+
+
+def test_story_relationship_filters_use_canonical_links():
+    story_sql, story_params = queries._story_listing_sql({"landing_key": "landing:1"})
+    landing_sql, landing_params = queries._landing_pages_sql({"story_id": "1"})
+    gallery_sql, gallery_params = queries._gallery_sql(story_id="1")
+    campaign_sql, campaign_params = queries._campaign_listing_sql({"story_id": "1"})
+    assert "pi_v2_landing_story_links" in story_sql and story_params == ("landing:1",)
+    assert "pi_v2_landing_story_links" in landing_sql and landing_params == ("1",)
+    assert "pi_v2_landing_story_links" in gallery_sql and gallery_params[-1] == "1"
+    assert "pi_v2_campaign_story_links" in campaign_sql and campaign_params == ("1",)

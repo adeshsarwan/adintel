@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ story.canonical_headline }} · Story · Publisher Intelligence{% endblock %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">STORY</p><h1>{{ story.canonical_headline }}</h1><p>{{ story.summary or 'Canonical publishable story shell mapped from landing-page evidence.' }}</p></div></section>
+
+<section class="metrics">
+  <article><span>Language</span><strong>{{ story.source_language or 'und' }}</strong></article>
+  <article><span>Status</span><strong>{{ story.status|human_machine_label }}</strong></article>
+  <article><span>Generation</span><strong>{{ story.generation_status|human_machine_label }}</strong></article>
+  <article><span>Landings</span><strong>{{ landings|length }}</strong></article>
+  <article><span>Campaigns</span><strong>{{ campaigns|length }}</strong></article>
+  <article><span>Creatives</span><strong>{{ creatives|length }}</strong></article>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><p class="eyebrow">SOURCES</p><h2>Landing page evidence</h2></div></div>
+  <div class="table-scroll"><table><thead><tr><th>Domain</th><th>Landing page</th><th>Advertiser</th><th>Match</th><th>Last seen</th></tr></thead><tbody>
+  {% for row in landings %}<tr>
+    <td><strong>{{ row.domain or 'Unknown domain' }}</strong></td>
+    <td class="url-cell"><a href="{{ row.original_url }}" title="{{ row.original_url }}" target="_blank" rel="noopener noreferrer">{{ row.original_url }}</a></td>
+    <td><a href="/advertisers/{{ row.advertiser_id }}">{{ row.advertiser_id }}</a></td>
+    <td><span class="status">{{ row.match_method|human_machine_label }} · {{ row.match_score }}</span></td>
+    <td>{{ row.last_seen_at|human_datetime }}</td>
+  </tr>{% else %}<tr><td colspan="5" class="empty">No landing sources linked yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><p class="eyebrow">ACQUISITION CONTEXT</p><h2>Campaigns and creatives</h2></div></div>
+  <div class="table-scroll"><table><thead><tr><th>Campaign</th><th>Type</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
+  {% for row in campaigns %}<tr>
+    <td><strong>{{ row.canonical_title }}</strong></td>
+    <td><span class="status">{{ row.campaign_type|human_machine_label }}</span></td>
+    <td><a href="/advertisers/{{ row.advertiser_id }}">{{ row.advertiser_id }}</a></td>
+    <td>{{ row.last_seen_at|human_datetime }}</td>
+  </tr>{% else %}<tr><td colspan="4" class="empty">No campaign families linked yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p class="muted">{{ creatives|length|count_label('creative') }} linked through landing-page relationships.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><div><p class="eyebrow">PROVENANCE</p><h2>Local fingerprint evidence</h2></div></div>
+  <div class="table-scroll"><table><thead><tr><th>Title</th><th>Category</th><th>Entities</th><th>Keywords</th><th>Hash</th></tr></thead><tbody>
+  {% for row in fingerprints %}<tr>
+    <td>{{ row.normalized_title }}</td>
+    <td>{{ row.category|human_machine_label }}</td>
+    <td>{{ (row.entity_signature or [])|join(', ') }}</td>
+    <td>{{ (row.keyword_signature or [])|join(', ') }}</td>
+    <td class="mono">{{ row.fingerprint_hash }}</td>
+  </tr>{% else %}<tr><td colspan="5" class="empty">No fingerprint evidence stored yet.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

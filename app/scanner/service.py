@@ -15,6 +15,7 @@ from app.db.connection import connect
 from app.intelligence.asset_selection import select_primary_assets
 from app.intelligence.campaign_engine import run_campaign_engine
 from app.intelligence.landing_content import capture_landing_content
+from app.intelligence.story_engine import run_story_engine
 from app.intelligence.topic_engine import run_topic_engine
 
 STAGES = [
@@ -24,6 +25,7 @@ STAGES = [
     ("media_source", "Media sources"),
     ("asset_selection", "Asset selection"),
     ("landing_content", "Landing content"),
+    ("story_engine", "Stories"),
     ("media_download", "Media download"),
     ("video_intelligence", "Video intelligence"),
     ("topic_engine", "Topics"),
@@ -294,6 +296,15 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 lambda: capture_landing_content(scan_id, advertiser_id),
                 lambda result: f"Captured content for {result['completed']}/{result['total']} landing pages",
             )
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "story_engine",
+                lambda: run_story_engine(scan_id, advertiser_id),
+                lambda result: (
+                    f"Mapped {result['mapped']} landing pages to canonical stories; "
+                    f"{result['reused']} reused, {result['new']} new"
+                ),
+            )
             for key in ("media_download", "video_intelligence"):
                 missing_processors.append(key)
                 _stage(scan_id, key, status="not_configured", total=0, completed=0,
@@ -311,7 +322,7 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 lambda result: f"Derived {result['completed']} advertiser campaign families from {result.get('creatives', result['creative_links'])} creatives",
             )
         else:
-            for key in ("asset_selection", "landing_content", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
+            for key in ("asset_selection", "landing_content", "story_engine", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
                 _stage(scan_id, key, status="skipped", message="Downstream pipeline disabled for this scan")
         _update_lifecycle(scan_id, advertiser_id)
         final_status = "completed_with_warnings" if missing_processors or warning_count else "completed"

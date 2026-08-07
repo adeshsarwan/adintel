@@ -11,7 +11,8 @@
 | Creative without landing | Legacy ingest could preserve creatives, but v2 had no canonical proof. | Creative master and observation are independent of landing extraction. |
 | Asset package | `httpx` imported but absent from requirements; paths were metadata but schema was prototype-only. | Declares `httpx`, adds canonical assets and evidence links, keeps PostgreSQL authoritative. |
 | Pipeline status | Tables lacked full requested fields and scanner integration. | Canonical stage schema includes totals, failures, warnings, workers, message, timing; live scans now run deterministic asset selection, landing content capture, topic derivation, and campaign derivation when the downstream pipeline is enabled. |
-| Opportunities | UI routes were placeholders. | Canonical tables exist; deterministic generation remains later work. |
+| Publishable object | Topic/opportunity concepts could be confused with publishable output. | Stories are now the canonical publishable object. Landing pages are evidence, campaigns are acquisition/creative intelligence, and topics remain transitional/internal classification. |
+| Opportunities | UI routes were placeholders. | Historical opportunity tables remain for compatibility; the sidebar now exposes Stories instead of Story Opportunities. |
 | Tests | None. | Adds schema-contract, migration-order, namespace, and dependency tests. |
 | Rollback | None documented. | Adds backup-first and archive/drop rollback notes. |
 
@@ -20,3 +21,5 @@
 Topic intelligence is landing-page content intelligence for our publishing inventory. It starts from captured advertiser landing content, keeps source-language evidence intact, derives a content fingerprint, and writes canonical topic rows plus landing and creative links. Cross-language semantic deduplication is intentionally conservative: exact/normalized matches and existing canonical matches are reused, but unsupported multilingual merges are not fabricated.
 
 Campaign intelligence is competitor advertiser paid-acquisition and creative strategy intelligence for future Google/Meta campaign planning. It groups observed advertiser behavior by landing families, creative relationships, asset evidence, and topic overlaps. Campaign identity is advertiser-scoped and separate from topic identity.
+
+Story intelligence is the canonical publishing path. It generates local deterministic fingerprints from landing content, searches indexed local candidates, and makes a transparent `SAME_STORY` or `NEW_STORY` decision before any generation boundary can run. OpenAI is not used for duplicate detection or similarity matching. A generator can only receive cleaned story-source evidence after `NEW_STORY` has already been decided.

@@ -26,10 +26,19 @@ def test_gallery_uses_photo_library_layout():
     assert ".photo-grid" in css
 
 
+def test_sidebar_uses_stories_not_story_opportunities():
+    template = (ROOT / "app/operator_ui/templates/base.html").read_text()
+    assert "/intelligence/stories" in template
+    assert ">Stories<" in template
+    assert "Story Opportunities" not in template
+
+
 def test_unconfigured_pipeline_is_not_completed():
     scanner = (ROOT / "app/scanner/service.py").read_text()
     assert '"landing_content"' in scanner
+    assert '"story_engine"' in scanner
     assert 'status="not_configured"' in scanner
+    assert "run_story_engine(scan_id, advertiser_id)" in scanner
     assert "run_topic_engine(scan_id, advertiser_id)" in scanner
     assert "run_campaign_engine(scan_id, advertiser_id)" in scanner
     assert 'status="completed", total=0, completed=0, message="No deterministic processor configured' not in scanner

@@ -32,7 +32,7 @@ def render(request: Request, name: str, context: dict):
     return templates.TemplateResponse(request=request, name=name, context={"request": request, **context})
 
 
-RELATIONSHIP_FILTERS = ("advertiser_id", "campaign_key", "topic_key", "landing_key")
+RELATIONSHIP_FILTERS = ("advertiser_id", "campaign_key", "topic_key", "landing_key", "story_id")
 
 
 def relationship_filters(**values: str) -> dict[str, str]:
@@ -60,6 +60,7 @@ def active_filter_chips(path: str, filters: dict[str, str], labels: dict[str, st
         "campaign_key": "Campaign",
         "topic_key": "Topic",
         "landing_key": "Landing",
+        "story_id": "Story",
     }
     chips = []
     for key in RELATIONSHIP_FILTERS:
@@ -121,6 +122,7 @@ def validation_page(request: Request):
 LIST_PAGES = {
     "landing-pages": ("LIVE EVIDENCE", "Landing Pages", "Captured and normalized advertiser destinations with lifecycle and observation state."),
     "gallery": ("LIVE EVIDENCE", "Creative Gallery", "Image and video evidence in one visual explorer."),
+    "stories": ("DERIVED INTELLIGENCE", "Stories", "Canonical publishable content objects mapped from landing-page evidence."),
     "campaigns": ("DERIVED INTELLIGENCE", "Campaigns", "Advertiser paid-acquisition families inferred from landing, creative, asset, and topic evidence."),
     "topics": ("DERIVED INTELLIGENCE", "Topics", "Canonical landing-page content stories for publisher inventory, with source evidence preserved."),
     "story-opportunities": ("DERIVED INTELLIGENCE", "Story Opportunities", "Evidence-backed content opportunities for content-arbitrage advertisers."),
@@ -133,6 +135,7 @@ LIST_PAGES = {
 COLUMNS = {
 
     "campaigns": [("canonical_title","Campaign"),("campaign_type","Type"),("creative_count","Creatives"),("landing_count","Landings"),("topic_count","Topics"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
+    "stories": [("canonical_headline","Story"),("source_language","Language"),("landing_count","Landings"),("campaign_count","Campaigns"),("creative_count","Creatives"),("advertiser_count","Advertisers"),("status","Status"),("created_at","Created"),("last_seen_at","Last seen")],
     "topics": [("canonical_title","Topic"),("topic_summary","Type / Status"),("landing_count","Landings"),("creative_count","Creatives"),("campaign_count","Campaigns"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
     "story-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
     "game-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
@@ -160,12 +163,14 @@ def landing_pages_page(
     campaign_key: str = Query(""),
     topic_key: str = Query(""),
     landing_key: str = Query(""),
+    story_id: str = Query(""),
 ):
     filters = relationship_filters(
         advertiser_id=advertiser_id,
         campaign_key=campaign_key,
         topic_key=topic_key,
         landing_key=landing_key,
+        story_id=story_id,
     )
     labels = queries.relationship_filter_labels(filters)
     return render(
@@ -190,6 +195,7 @@ def gallery_page(
     campaign_key: str = Query(""),
     topic_key: str = Query(""),
     landing_key: str = Query(""),
+    story_id: str = Query(""),
 ):
     filters = {
         "type": type if type in {"all", "image", "video"} else "all",
@@ -201,6 +207,7 @@ def gallery_page(
             campaign_key=campaign_key,
             topic_key=topic_key,
             landing_key=landing_key,
+            story_id=story_id,
         ),
     }
     labels = queries.relationship_filter_labels(filters)
@@ -221,6 +228,7 @@ def gallery_page(
                 campaign_key=filters["campaign_key"],
                 topic_key=filters["topic_key"],
                 landing_key=filters["landing_key"],
+                story_id=filters["story_id"],
             ),
             "filters": filters,
             "type_urls": type_urls,
@@ -244,8 +252,9 @@ def intelligence_listing(
     campaign_key: str = Query(""),
     topic_key: str = Query(""),
     landing_key: str = Query(""),
+    story_id: str = Query(""),
 ):
-    if kind not in {"campaigns", "topics", "story-opportunities", "game-opportunities"}:
+    if kind not in {"stories", "campaigns", "topics", "story-opportunities", "game-opportunities"}:
         raise HTTPException(404)
     section, title, description = LIST_PAGES[kind]
     filters = relationship_filters(
@@ -253,6 +262,7 @@ def intelligence_listing(
         campaign_key=campaign_key,
         topic_key=topic_key,
         landing_key=landing_key,
+        story_id=story_id,
     )
     labels = queries.relationship_filter_labels(filters)
     return render(
@@ -271,6 +281,25 @@ def intelligence_listing(
             "action_scan": False,
         },
     )
+
+
+@app.get("/intelligence/stories/{story_id}", response_class=HTMLResponse)
+def story_detail_page(request: Request, story_id: int):
+    story, landings, campaigns, creatives, fingerprints = queries.story_detail(story_id)
+    if not story:
+        raise HTTPException(404, "Story not found")
+    return render(
+        request,
+        "story_detail.html",
+        {
+            "story": story,
+            "landings": landings,
+            "campaigns": campaigns,
+            "creatives": creatives,
+            "fingerprints": fingerprints,
+        },
+    )
+
 
 @app.get("/operations/{kind}", response_class=HTMLResponse)
 def operations_listing(request: Request, kind: str):

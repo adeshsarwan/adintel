@@ -1,7 +1,7 @@
 from __future__ import annotations
 from app.db.connection import connect
 
-RELATIONSHIP_FILTER_KEYS = ("advertiser_id", "campaign_key", "topic_key", "landing_key")
+RELATIONSHIP_FILTER_KEYS = ("advertiser_id", "campaign_key", "topic_key", "landing_key", "story_id")
 
 
 def rows(sql: str, params=()):
@@ -22,6 +22,7 @@ def dashboard():
       (SELECT COUNT(*) FROM pi_v2_creatives) creatives,
       (SELECT COUNT(*) FROM pi_v2_landing_pages) landings,
       (SELECT COUNT(*) FROM pi_v2_assets) assets,
+      (SELECT COUNT(*) FROM pi_v2_stories) stories,
       (SELECT COUNT(*) FROM pi_v2_topics) topics,
       (SELECT COUNT(*) FROM pi_v2_campaigns) campaigns""")
     scans = rows("""SELECT id,advertiser_id,status,region,requested_limit,discovered_creatives,discovered_landings,
@@ -36,7 +37,7 @@ def dashboard():
 
 def scan_detail(scan_id: int):
     run = one("SELECT * FROM pi_v2_scan_runs WHERE id=%s", (scan_id,))
-    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'landing_content' THEN 6 WHEN 'media_download' THEN 7 WHEN 'video_intelligence' THEN 8 WHEN 'topic_engine' THEN 9 WHEN 'campaign_engine' THEN 10 ELSE 11 END", (scan_id,))
+    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'landing_content' THEN 6 WHEN 'story_engine' THEN 7 WHEN 'media_download' THEN 8 WHEN 'video_intelligence' THEN 9 WHEN 'topic_engine' THEN 10 WHEN 'campaign_engine' THEN 11 ELSE 12 END", (scan_id,))
     return run, stages
 
 
@@ -85,6 +86,12 @@ def _landing_pages_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...
           WHERE tl.advertiser_id=l.advertiser_id AND tl.landing_key=l.landing_key AND tl.topic_key=%s
         )""")
         params.append(filter_values["topic_key"])
+    if filter_values["story_id"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_landing_story_links sl
+          WHERE sl.advertiser_id=l.advertiser_id AND sl.landing_key=l.landing_key AND sl.story_id=%s::bigint
+        )""")
+        params.append(filter_values["story_id"])
     return f"""SELECT l.landing_key,l.domain,l.original_url,l.normalized_url,
       CASE WHEN l.capture_status='captured' AND l.latest_scan_status='observed' THEN 'captured · observed'
            WHEN l.capture_status IS NOT NULL THEN l.capture_status || ' · ' || l.latest_scan_status
@@ -112,6 +119,7 @@ def gallery(
     campaign_key: str = "",
     topic_key: str = "",
     landing_key: str = "",
+    story_id: str = "",
 ):
     sql, params = _gallery_sql(
         asset_type=asset_type,
@@ -122,6 +130,7 @@ def gallery(
         campaign_key=campaign_key,
         topic_key=topic_key,
         landing_key=landing_key,
+        story_id=story_id,
     )
     return rows(sql, params)
 
@@ -136,6 +145,7 @@ def _gallery_sql(
     campaign_key: str = "",
     topic_key: str = "",
     landing_key: str = "",
+    story_id: str = "",
 ) -> tuple[str, tuple[str, ...]]:
     clauses = ["1=1"]
     params: list[str] = []
@@ -177,6 +187,16 @@ def _gallery_sql(
           WHERE cal_filter.asset_key=a.asset_key AND lcl.landing_key=%s
         )""")
         params.append(landing_key)
+    if story_id:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_creative_asset_links cal_filter
+          JOIN pi_v2_landing_creative_links lcl
+            ON lcl.advertiser_id=cal_filter.advertiser_id AND lcl.creative_id=cal_filter.creative_id
+          JOIN pi_v2_landing_story_links lsl
+            ON lsl.advertiser_id=lcl.advertiser_id AND lsl.landing_key=lcl.landing_key
+          WHERE cal_filter.asset_key=a.asset_key AND lsl.story_id=%s::bigint
+        )""")
+        params.append(story_id)
     if search:
         clauses.append("(a.asset_key ILIKE %s OR COALESCE(a.source_url,'') ILIKE %s OR COALESCE(cl.creative_ids,'') ILIKE %s OR COALESCE(c.campaign_titles,'') ILIKE %s OR a.advertiser_id ILIKE %s)")
         params.extend([f"%{search}%"] * 5)
@@ -217,6 +237,12 @@ def _campaign_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, 
           WHERE cl_filter.advertiser_id=c.advertiser_id AND cl_filter.campaign_key=c.campaign_key AND cl_filter.landing_key=%s
         )""")
         params.append(filter_values["landing_key"])
+    if filter_values["story_id"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_story_links csl
+          WHERE csl.advertiser_id=c.advertiser_id AND csl.campaign_key=c.campaign_key AND csl.story_id=%s::bigint
+        )""")
+        params.append(filter_values["story_id"])
     return f"""SELECT c.advertiser_id,c.campaign_key,c.canonical_title,c.campaign_type,
       COUNT(DISTINCT cl.creative_id) creative_count,COUNT(DISTINCT ll.landing_key) landing_count,
       COUNT(DISTINCT tl.topic_key) topic_count,c.last_seen_at
@@ -261,7 +287,51 @@ def _topic_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...
       ORDER BY t.last_seen_at DESC LIMIT 500""", tuple(params)
 
 
+def _story_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...]]:
+    filter_values = _clean_filters(filters)
+    clauses = ["1=1"]
+    params: list[str] = []
+    if filter_values["story_id"]:
+        clauses.append("s.id=%s::bigint")
+        params.append(filter_values["story_id"])
+    if filter_values["advertiser_id"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_landing_story_links lsl
+          WHERE lsl.story_id=s.id AND lsl.advertiser_id=%s
+        )""")
+        params.append(filter_values["advertiser_id"])
+    if filter_values["campaign_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_story_links csl
+          WHERE csl.story_id=s.id AND csl.campaign_key=%s
+        )""")
+        params.append(filter_values["campaign_key"])
+    if filter_values["landing_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_landing_story_links lsl
+          WHERE lsl.story_id=s.id AND lsl.landing_key=%s
+        )""")
+        params.append(filter_values["landing_key"])
+    return f"""SELECT s.id,s.story_key,s.canonical_headline,s.source_language,s.status,s.generation_status,
+      s.created_at,s.last_seen_at,
+      COUNT(DISTINCT lsl.landing_key) landing_count,
+      COUNT(DISTINCT csl.campaign_key) campaign_count,
+      COUNT(DISTINCT lcl.creative_id) creative_count,
+      COUNT(DISTINCT lsl.advertiser_id) advertiser_count,
+      MIN(lsl.advertiser_id) advertiser_id
+      FROM pi_v2_stories s
+      LEFT JOIN pi_v2_landing_story_links lsl ON lsl.story_id=s.id
+      LEFT JOIN pi_v2_campaign_story_links csl ON csl.story_id=s.id
+      LEFT JOIN pi_v2_landing_creative_links lcl ON lcl.advertiser_id=lsl.advertiser_id AND lcl.landing_key=lsl.landing_key
+      WHERE {' AND '.join(clauses)}
+      GROUP BY s.id,s.story_key,s.canonical_headline,s.source_language,s.status,s.generation_status,s.created_at,s.last_seen_at
+      ORDER BY s.last_seen_at DESC LIMIT 500""", tuple(params)
+
+
 def listing(kind: str, filters: dict | None = None):
+    if kind == "stories":
+        sql, params = _story_listing_sql(filters)
+        return rows(sql, params)
     if kind == "campaigns":
         sql, params = _campaign_listing_sql(filters)
         return rows(sql, params)
@@ -311,4 +381,46 @@ def relationship_filter_labels(filters: dict | None = None) -> dict[str, str]:
             (filter_values["landing_key"],),
         )
         labels["landing_key"] = record["label"] if record else filter_values["landing_key"]
+    if filter_values["story_id"]:
+        record = one(
+            "SELECT canonical_headline label FROM pi_v2_stories WHERE id=%s::bigint",
+            (filter_values["story_id"],),
+        )
+        labels["story_id"] = record["label"] if record else filter_values["story_id"]
     return labels
+
+
+def story_detail(story_id: int):
+    story = one("SELECT * FROM pi_v2_stories WHERE id=%s", (story_id,))
+    if not story:
+        return None, [], [], [], []
+    landings = rows(
+        """SELECT l.landing_key,l.domain,l.original_url,lsl.advertiser_id,lsl.match_score,lsl.match_method,
+                  lsl.match_signals,lsl.first_seen_at,lsl.last_seen_at
+           FROM pi_v2_landing_story_links lsl
+           JOIN pi_v2_landing_pages l ON l.advertiser_id=lsl.advertiser_id AND l.landing_key=lsl.landing_key
+           WHERE lsl.story_id=%s ORDER BY lsl.last_seen_at DESC""",
+        (story_id,),
+    )
+    campaigns = rows(
+        """SELECT c.advertiser_id,c.campaign_key,c.canonical_title,c.campaign_type,csl.last_seen_at
+           FROM pi_v2_campaign_story_links csl
+           JOIN pi_v2_campaigns c ON c.advertiser_id=csl.advertiser_id AND c.campaign_key=csl.campaign_key
+           WHERE csl.story_id=%s ORDER BY csl.last_seen_at DESC""",
+        (story_id,),
+    )
+    creatives = rows(
+        """SELECT DISTINCT lcl.advertiser_id,lcl.creative_id
+           FROM pi_v2_landing_story_links lsl
+           JOIN pi_v2_landing_creative_links lcl
+             ON lcl.advertiser_id=lsl.advertiser_id AND lcl.landing_key=lsl.landing_key
+           WHERE lsl.story_id=%s ORDER BY lcl.creative_id""",
+        (story_id,),
+    )
+    fingerprints = rows(
+        """SELECT normalized_title,source_language,category,event_action,location,event_date,
+                  entity_signature,keyword_signature,fingerprint_hash,fingerprint_version,created_at
+           FROM pi_v2_story_fingerprints WHERE story_id=%s ORDER BY created_at DESC""",
+        (story_id,),
+    )
+    return story, landings, campaigns, creatives, fingerprints

@@ -25,6 +25,7 @@
       <input type="hidden" name="campaign_key" value="{{ filters.campaign_key }}">
       <input type="hidden" name="topic_key" value="{{ filters.topic_key }}">
       <input type="hidden" name="landing_key" value="{{ filters.landing_key }}">
+      <input type="hidden" name="story_id" value="{{ filters.story_id }}">
       <label class="gallery-search">
         <span>⌕</span>
         <input type="search" name="q" value="{{ filters.q }}" placeholder="Search creative, source, campaign or advertiser">
@@ -38,7 +39,7 @@
         <input type="search" name="advertiser" value="{{ filters.advertiser }}" placeholder="Any advertiser">
       </label>
       <button class="primary filter-apply" type="submit">Apply</button>
-      {% if filters.q or filters.campaign or filters.advertiser or filters.advertiser_id or filters.campaign_key or filters.topic_key or filters.landing_key or filters.type != 'all' %}<a class="clear-filters" href="{{ clear_filters_url }}">Clear</a>{% endif %}
+      {% if filters.q or filters.campaign or filters.advertiser or filters.advertiser_id or filters.campaign_key or filters.topic_key or filters.landing_key or filters.story_id or filters.type != 'all' %}<a class="clear-filters" href="{{ clear_filters_url }}">Clear</a>{% endif %}
     </div>
     {% if active_filters %}
     <div class="active-filters gallery-active-filters">

@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.db.connection import connect
 
 DATA_TABLES = [
+    "pi_v2_campaign_story_links",
     "pi_v2_campaign_asset_links",
     "pi_v2_campaign_creative_links",
     "pi_v2_campaign_landing_links",
@@ -15,6 +16,9 @@ DATA_TABLES = [
     "pi_v2_topic_landing_links",
     "pi_v2_topic_observations",
     "pi_v2_topics",
+    "pi_v2_landing_story_links",
+    "pi_v2_story_fingerprints",
+    "pi_v2_stories",
     "pi_v2_landing_asset_links",
     "pi_v2_creative_asset_links",
     "pi_v2_assets",

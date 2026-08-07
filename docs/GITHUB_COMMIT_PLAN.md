@@ -11,6 +11,8 @@ Target branch: `feature/pi-v2-deduction-engine`
 7. `feat(intelligence): add landing content topic and campaign deduction engines`
 8. `test(intelligence): cover topic and campaign deduction semantics`
 9. `docs(intelligence): document topic and campaign product semantics`
+10. `feat(stories): add local story intelligence engine`
+11. `test(stories): cover local matching and generation boundary`
 
 Before pushing: remove `.env`, `.venv`, caches, reports, media, and database dumps; run `pytest`, `python -m compileall app main.py`, and the clean-venv test.
 
@@ -22,4 +24,13 @@ python main.py backfill
 python main.py validate
 python -m compileall app main.py
 pytest -q
+```
+
+Story-engine review command:
+
+```bash
+.venv/bin/python main.py migrate
+.venv/bin/python -m compileall app main.py
+.venv/bin/pytest -q
+.venv/bin/python main.py validate
 ```

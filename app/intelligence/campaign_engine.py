@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.db.connection import connect
+from app.intelligence.story_engine import sync_campaign_story_links
 
 ENGINE_METHOD = "deterministic_landing_creative_family_v1"
 
@@ -237,6 +238,7 @@ def run_campaign_engine(scan_run_id: int, advertiser_id: str) -> dict[str, int]:
                 topic_link_count += 1
             _refresh_campaign_counts(cur, advertiser_id, plan.campaign_key)
         conn.commit()
+    sync_campaign_story_links(advertiser_id)
     return {
         "total": len(landing_rows),
         "completed": len(plans),
