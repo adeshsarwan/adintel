@@ -1,6 +1,8 @@
 from __future__ import annotations
 from app.db.connection import connect
 
+RELATIONSHIP_FILTER_KEYS = ("advertiser_id", "campaign_key", "topic_key", "landing_key")
+
 
 def rows(sql: str, params=()):
     with connect() as conn, conn.cursor() as cur:
@@ -34,7 +36,7 @@ def dashboard():
 
 def scan_detail(scan_id: int):
     run = one("SELECT * FROM pi_v2_scan_runs WHERE id=%s", (scan_id,))
-    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'media_download' THEN 6 WHEN 'video_intelligence' THEN 7 WHEN 'topic_engine' THEN 8 WHEN 'campaign_engine' THEN 9 ELSE 10 END", (scan_id,))
+    stages = rows("SELECT * FROM pi_v2_pipeline_stage_runs WHERE scan_run_id=%s ORDER BY CASE stage_key WHEN 'discovery' THEN 1 WHEN 'metadata' THEN 2 WHEN 'landing' THEN 3 WHEN 'media_source' THEN 4 WHEN 'asset_selection' THEN 5 WHEN 'landing_content' THEN 6 WHEN 'media_download' THEN 7 WHEN 'video_intelligence' THEN 8 WHEN 'topic_engine' THEN 9 WHEN 'campaign_engine' THEN 10 ELSE 11 END", (scan_id,))
     return run, stages
 
 
@@ -52,16 +54,89 @@ def advertiser_detail(advertiser_id: str):
     return advertiser, scans, creatives, landings, observations
 
 
-def landing_pages():
-    return rows("""SELECT landing_key,domain,original_url,normalized_url,
-      CASE WHEN capture_status='captured' AND latest_scan_status='observed' THEN 'captured · observed'
-           WHEN capture_status IS NOT NULL THEN capture_status || ' · ' || latest_scan_status
-           ELSE latest_scan_status END AS status,
-      total_observations,advertiser_id,last_seen_at
-      FROM pi_v2_landing_pages ORDER BY last_seen_at DESC LIMIT 1000""")
+def _clean_filters(filters: dict | None) -> dict[str, str]:
+    return {key: str((filters or {}).get(key) or "").strip() for key in RELATIONSHIP_FILTER_KEYS}
 
 
-def gallery(asset_type: str = "all", search: str = "", advertiser: str = "", campaign: str = ""):
+def landing_pages(filters: dict | None = None):
+    sql, params = _landing_pages_sql(filters)
+    return rows(sql, params)
+
+
+def _landing_pages_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...]]:
+    filter_values = _clean_filters(filters)
+    clauses = ["1=1"]
+    params: list[str] = []
+    if filter_values["advertiser_id"]:
+        clauses.append("l.advertiser_id=%s")
+        params.append(filter_values["advertiser_id"])
+    if filter_values["landing_key"]:
+        clauses.append("l.landing_key=%s")
+        params.append(filter_values["landing_key"])
+    if filter_values["campaign_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_landing_links cl
+          WHERE cl.advertiser_id=l.advertiser_id AND cl.landing_key=l.landing_key AND cl.campaign_key=%s
+        )""")
+        params.append(filter_values["campaign_key"])
+    if filter_values["topic_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_topic_landing_links tl
+          WHERE tl.advertiser_id=l.advertiser_id AND tl.landing_key=l.landing_key AND tl.topic_key=%s
+        )""")
+        params.append(filter_values["topic_key"])
+    return f"""SELECT l.landing_key,l.domain,l.original_url,l.normalized_url,
+      CASE WHEN l.capture_status='captured' AND l.latest_scan_status='observed' THEN 'captured · observed'
+           WHEN l.capture_status IS NOT NULL THEN l.capture_status || ' · ' || l.latest_scan_status
+           ELSE l.latest_scan_status END AS status,
+      l.total_observations,l.advertiser_id,l.last_seen_at,
+      COUNT(DISTINCT lcl.creative_id) creative_count,
+      COUNT(DISTINCT tl.topic_key) topic_count,
+      COUNT(DISTINCT cl.campaign_key) campaign_count
+      FROM pi_v2_landing_pages l
+      LEFT JOIN pi_v2_landing_creative_links lcl ON lcl.advertiser_id=l.advertiser_id AND lcl.landing_key=l.landing_key
+      LEFT JOIN pi_v2_topic_landing_links tl ON tl.advertiser_id=l.advertiser_id AND tl.landing_key=l.landing_key
+      LEFT JOIN pi_v2_campaign_landing_links cl ON cl.advertiser_id=l.advertiser_id AND cl.landing_key=l.landing_key
+      WHERE {' AND '.join(clauses)}
+      GROUP BY l.landing_key,l.domain,l.original_url,l.normalized_url,l.capture_status,l.latest_scan_status,
+        l.total_observations,l.advertiser_id,l.last_seen_at
+      ORDER BY l.last_seen_at DESC LIMIT 1000""", tuple(params)
+
+
+def gallery(
+    asset_type: str = "all",
+    search: str = "",
+    advertiser: str = "",
+    campaign: str = "",
+    advertiser_id: str = "",
+    campaign_key: str = "",
+    topic_key: str = "",
+    landing_key: str = "",
+):
+    sql, params = _gallery_sql(
+        asset_type=asset_type,
+        search=search,
+        advertiser=advertiser,
+        campaign=campaign,
+        advertiser_id=advertiser_id,
+        campaign_key=campaign_key,
+        topic_key=topic_key,
+        landing_key=landing_key,
+    )
+    return rows(sql, params)
+
+
+def _gallery_sql(
+    *,
+    asset_type: str = "all",
+    search: str = "",
+    advertiser: str = "",
+    campaign: str = "",
+    advertiser_id: str = "",
+    campaign_key: str = "",
+    topic_key: str = "",
+    landing_key: str = "",
+) -> tuple[str, tuple[str, ...]]:
     clauses = ["1=1"]
     params: list[str] = []
     if asset_type in {"image", "video"}:
@@ -72,9 +147,36 @@ def gallery(asset_type: str = "all", search: str = "", advertiser: str = "", cam
     if advertiser:
         clauses.append("a.advertiser_id ILIKE %s")
         params.append(f"%{advertiser}%")
+    if advertiser_id:
+        clauses.append("a.advertiser_id=%s")
+        params.append(advertiser_id)
     if campaign:
         clauses.append("COALESCE(c.campaign_titles,'') ILIKE %s")
         params.append(f"%{campaign}%")
+    if campaign_key:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_creative_asset_links cal_filter
+          JOIN pi_v2_campaign_creative_links ccl
+            ON ccl.advertiser_id=cal_filter.advertiser_id AND ccl.creative_id=cal_filter.creative_id
+          WHERE cal_filter.asset_key=a.asset_key AND ccl.campaign_key=%s
+        )""")
+        params.append(campaign_key)
+    if topic_key:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_creative_asset_links cal_filter
+          JOIN pi_v2_topic_creative_links tcl
+            ON tcl.advertiser_id=cal_filter.advertiser_id AND tcl.creative_id=cal_filter.creative_id
+          WHERE cal_filter.asset_key=a.asset_key AND tcl.topic_key=%s
+        )""")
+        params.append(topic_key)
+    if landing_key:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_creative_asset_links cal_filter
+          JOIN pi_v2_landing_creative_links lcl
+            ON lcl.advertiser_id=cal_filter.advertiser_id AND lcl.creative_id=cal_filter.creative_id
+          WHERE cal_filter.asset_key=a.asset_key AND lcl.landing_key=%s
+        )""")
+        params.append(landing_key)
     if search:
         clauses.append("(a.asset_key ILIKE %s OR COALESCE(a.source_url,'') ILIKE %s OR COALESCE(cl.creative_ids,'') ILIKE %s OR COALESCE(c.campaign_titles,'') ILIKE %s OR a.advertiser_id ILIKE %s)")
         params.extend([f"%{search}%"] * 5)
@@ -93,13 +195,80 @@ def gallery(asset_type: str = "all", search: str = "", advertiser: str = "", cam
         WHERE pal.asset_key=a.asset_key
       ) c ON true
       WHERE {' AND '.join(clauses)} ORDER BY a.last_seen_at DESC NULLS LAST LIMIT 1000"""
-    return rows(sql, tuple(params))
+    return sql, tuple(params)
 
 
-def listing(kind: str):
+def _campaign_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...]]:
+    filter_values = _clean_filters(filters)
+    clauses = ["1=1"]
+    params: list[str] = []
+    if filter_values["advertiser_id"]:
+        clauses.append("c.advertiser_id=%s")
+        params.append(filter_values["advertiser_id"])
+    if filter_values["topic_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_topic_links ctl
+          WHERE ctl.advertiser_id=c.advertiser_id AND ctl.campaign_key=c.campaign_key AND ctl.topic_key=%s
+        )""")
+        params.append(filter_values["topic_key"])
+    if filter_values["landing_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_landing_links cl_filter
+          WHERE cl_filter.advertiser_id=c.advertiser_id AND cl_filter.campaign_key=c.campaign_key AND cl_filter.landing_key=%s
+        )""")
+        params.append(filter_values["landing_key"])
+    return f"""SELECT c.advertiser_id,c.campaign_key,c.canonical_title,c.campaign_type,
+      COUNT(DISTINCT cl.creative_id) creative_count,COUNT(DISTINCT ll.landing_key) landing_count,
+      COUNT(DISTINCT tl.topic_key) topic_count,c.last_seen_at
+      FROM pi_v2_campaigns c
+      LEFT JOIN pi_v2_campaign_creative_links cl ON cl.advertiser_id=c.advertiser_id AND cl.campaign_key=c.campaign_key
+      LEFT JOIN pi_v2_campaign_landing_links ll ON ll.advertiser_id=c.advertiser_id AND ll.campaign_key=c.campaign_key
+      LEFT JOIN pi_v2_campaign_topic_links tl ON tl.advertiser_id=c.advertiser_id AND tl.campaign_key=c.campaign_key
+      WHERE {' AND '.join(clauses)}
+      GROUP BY c.advertiser_id,c.campaign_key,c.canonical_title,c.campaign_type,c.last_seen_at
+      ORDER BY c.last_seen_at DESC LIMIT 500""", tuple(params)
+
+
+def _topic_listing_sql(filters: dict | None = None) -> tuple[str, tuple[str, ...]]:
+    filter_values = _clean_filters(filters)
+    clauses = ["1=1"]
+    params: list[str] = []
+    if filter_values["advertiser_id"]:
+        clauses.append("t.advertiser_id=%s")
+        params.append(filter_values["advertiser_id"])
+    if filter_values["campaign_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_campaign_topic_links ctl
+          WHERE ctl.advertiser_id=t.advertiser_id AND ctl.topic_key=t.topic_key AND ctl.campaign_key=%s
+        )""")
+        params.append(filter_values["campaign_key"])
+    if filter_values["landing_key"]:
+        clauses.append("""EXISTS (
+          SELECT 1 FROM pi_v2_topic_landing_links tl_filter
+          WHERE tl_filter.advertiser_id=t.advertiser_id AND tl_filter.topic_key=t.topic_key AND tl_filter.landing_key=%s
+        )""")
+        params.append(filter_values["landing_key"])
+    return f"""SELECT t.advertiser_id,t.topic_key,t.canonical_title,t.topic_type,
+      COALESCE(t.title_status,t.latest_scan_status) AS topic_status,
+      COUNT(DISTINCT tl.landing_key) landing_count,COUNT(DISTINCT tc.creative_id) creative_count,
+      COUNT(DISTINCT ctl.campaign_key) campaign_count,t.last_seen_at
+      FROM pi_v2_topics t
+      LEFT JOIN pi_v2_topic_landing_links tl ON tl.advertiser_id=t.advertiser_id AND tl.topic_key=t.topic_key
+      LEFT JOIN pi_v2_topic_creative_links tc ON tc.advertiser_id=t.advertiser_id AND tc.topic_key=t.topic_key
+      LEFT JOIN pi_v2_campaign_topic_links ctl ON ctl.advertiser_id=t.advertiser_id AND ctl.topic_key=t.topic_key
+      WHERE {' AND '.join(clauses)}
+      GROUP BY t.advertiser_id,t.topic_key,t.canonical_title,t.topic_type,t.title_status,t.latest_scan_status,t.last_seen_at
+      ORDER BY t.last_seen_at DESC LIMIT 500""", tuple(params)
+
+
+def listing(kind: str, filters: dict | None = None):
+    if kind == "campaigns":
+        sql, params = _campaign_listing_sql(filters)
+        return rows(sql, params)
+    if kind == "topics":
+        sql, params = _topic_listing_sql(filters)
+        return rows(sql, params)
     specs = {
-        "campaigns": ("SELECT advertiser_id,campaign_key,canonical_title,latest_scan_status,total_observations,distinct_scan_dates,last_seen_at FROM pi_v2_campaigns ORDER BY last_seen_at DESC LIMIT 500", ()),
-        "topics": ("SELECT advertiser_id,topic_key,canonical_title,topic_type,vertical,latest_scan_status,total_observations,last_seen_at FROM pi_v2_topics ORDER BY last_seen_at DESC LIMIT 500", ()),
         "story-opportunities": ("SELECT id,advertiser_id,title,status,evidence_score,generated_at FROM pi_v2_story_opportunities ORDER BY generated_at DESC LIMIT 500", ()),
         "game-opportunities": ("SELECT id,advertiser_id,title,status,evidence_score,generated_at FROM pi_v2_game_opportunities ORDER BY generated_at DESC LIMIT 500", ()),
         "scan-runs": ("""SELECT id,status,requested_limit,discovered_creatives,discovered_landings,
@@ -111,3 +280,35 @@ def listing(kind: str):
         return []
     sql, params = specs[kind]
     return rows(sql, params)
+
+
+def relationship_filter_labels(filters: dict | None = None) -> dict[str, str]:
+    filter_values = _clean_filters(filters)
+    labels: dict[str, str] = {}
+    if filter_values["advertiser_id"]:
+        record = one(
+            "SELECT COALESCE(display_name,advertiser_id) label FROM pi_v2_advertisers WHERE advertiser_id=%s",
+            (filter_values["advertiser_id"],),
+        )
+        labels["advertiser_id"] = record["label"] if record else filter_values["advertiser_id"]
+    if filter_values["campaign_key"]:
+        record = one(
+            "SELECT canonical_title label FROM pi_v2_campaigns WHERE campaign_key=%s ORDER BY last_seen_at DESC LIMIT 1",
+            (filter_values["campaign_key"],),
+        )
+        labels["campaign_key"] = record["label"] if record else filter_values["campaign_key"]
+    if filter_values["topic_key"]:
+        record = one(
+            "SELECT canonical_title label FROM pi_v2_topics WHERE topic_key=%s ORDER BY last_seen_at DESC LIMIT 1",
+            (filter_values["topic_key"],),
+        )
+        labels["topic_key"] = record["label"] if record else filter_values["topic_key"]
+    if filter_values["landing_key"]:
+        record = one(
+            """SELECT COALESCE(NULLIF(domain,''),'Landing') || ' · ' ||
+                      COALESCE(NULLIF(left(original_url,90),''),landing_key) label
+               FROM pi_v2_landing_pages WHERE landing_key=%s ORDER BY last_seen_at DESC LIMIT 1""",
+            (filter_values["landing_key"],),
+        )
+        labels["landing_key"] = record["label"] if record else filter_values["landing_key"]
+    return labels

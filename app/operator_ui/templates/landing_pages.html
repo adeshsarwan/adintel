@@ -3,14 +3,22 @@
 {% block content %}
 <section class="page-head"><div><p class="eyebrow">LIVE EVIDENCE</p><h1>Landing Pages</h1><p>Captured advertiser destinations. The landing page is the primary record; advertiser identity is supporting metadata.</p></div><button class="primary" data-open-scan>＋ Launch Scan</button></section>
 <section class="panel"><div class="panel-head"><div><p class="eyebrow">CURRENT DATABASE</p><h2>Landing destinations</h2></div><span class="status">{{ rows|length }} records</span></div>
-<div class="table-scroll"><table><thead><tr><th>Domain</th><th>Landing page URL</th><th>Status</th><th>Observations</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
+{% if active_filters %}
+<div class="active-filters">
+  {% for chip in active_filters %}<span class="filter-chip"><strong>{{ chip.label }}</strong>{{ chip.value }}<a href="{{ chip.clear_url }}" aria-label="Clear {{ chip.label }} filter">×</a></span>{% endfor %}
+  <a class="clear-filters" href="{{ clear_filters_url }}">Clear filters</a>
+</div>
+{% endif %}
+<div class="table-scroll"><table><thead><tr><th>Domain</th><th>Landing page</th><th>Status</th><th>Creatives</th><th>Topics</th><th>Campaigns</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
 {% for row in rows %}<tr>
 <td><strong>{{ row.domain or 'Unknown domain' }}</strong></td>
-<td class="url-cell"><a href="{{ row.original_url }}" target="_blank" rel="noopener noreferrer">{{ row.original_url }}</a></td>
+<td class="url-cell"><a href="{{ row.original_url }}" target="_blank" rel="noopener noreferrer" title="{{ row.original_url }}">{{ row.original_url }}</a></td>
 <td><span class="status {{ row.status|replace(' · ','-') }}">{{ row.status }}</span></td>
-<td>{{ row.total_observations }}</td>
+<td><a class="count-link" href="/evidence/gallery?landing_key={{ row.landing_key }}">{{ row.creative_count|count_label('creative') }}</a></td>
+<td><a class="count-link" href="/intelligence/topics?landing_key={{ row.landing_key }}">{{ row.topic_count|count_label('topic') }}</a></td>
+<td><a class="count-link" href="/intelligence/campaigns?landing_key={{ row.landing_key }}">{{ row.campaign_count|count_label('campaign') }}</a></td>
 <td class="meta-cell"><a href="/advertisers/{{ row.advertiser_id }}">{{ row.advertiser_id }}</a></td>
 <td>{{ row.last_seen_at|human_datetime }}</td>
-</tr>{% else %}<tr><td colspan="6" class="empty">No landing pages yet.</td></tr>{% endfor %}
+</tr>{% else %}<tr><td colspan="8" class="empty">No landing pages match these filters.</td></tr>{% endfor %}
 </tbody></table></div></section>
 {% endblock %}

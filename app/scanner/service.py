@@ -12,6 +12,10 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse, urlunparse
 
 from app.db.connection import connect
+from app.intelligence.asset_selection import select_primary_assets
+from app.intelligence.campaign_engine import run_campaign_engine
+from app.intelligence.landing_content import capture_landing_content
+from app.intelligence.topic_engine import run_topic_engine
 
 STAGES = [
     ("discovery", "Discovery"),
@@ -19,6 +23,7 @@ STAGES = [
     ("landing", "Landing URLs"),
     ("media_source", "Media sources"),
     ("asset_selection", "Asset selection"),
+    ("landing_content", "Landing content"),
     ("media_download", "Media download"),
     ("video_intelligence", "Video intelligence"),
     ("topic_engine", "Topics"),
@@ -254,7 +259,7 @@ def _stage(scan_id: int, key: str, *, status: str | None = None, total: int | No
     if status is not None:
         updates.append("status=%s"); params.append(status)
         if status == "running": updates.append("started_at=COALESCE(started_at,now())")
-        if status in {"completed", "failed", "warning", "skipped", "not_configured"}:
+        if status in {"completed", "completed_with_warnings", "failed", "warning", "skipped", "not_configured"}:
             updates.extend(["finished_at=now()", "elapsed_seconds=EXTRACT(EPOCH FROM (now()-COALESCE(started_at,now())))"])
     for column, value in [("items_total", total), ("items_completed", completed), ("items_failed", failed),
                           ("items_warning", warnings), ("last_message", message), ("workers_active", active_workers)]:
@@ -274,25 +279,51 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
         records = _collect_live(advertiser_url, options, scan_id)
         _stage(scan_id, "discovery", status="completed", total=len(records), completed=len(records), message=f"Discovered {len(records)} creative records", active_workers=0)
         _persist_records(scan_id, advertiser_id, records, options)
+        warning_count = 0
         missing_processors = []
-        for key in ("asset_selection", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
-            if options.continue_pipeline:
+        if options.continue_pipeline:
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "asset_selection",
+                lambda: select_primary_assets(scan_id, advertiser_id),
+                lambda result: f"Selected primary assets for {result['completed']}/{result['total']} creatives",
+            )
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "landing_content",
+                lambda: capture_landing_content(scan_id, advertiser_id),
+                lambda result: f"Captured content for {result['completed']}/{result['total']} landing pages",
+            )
+            for key in ("media_download", "video_intelligence"):
                 missing_processors.append(key)
                 _stage(scan_id, key, status="not_configured", total=0, completed=0,
-                       message="Processor not configured; stage did not run")
-            else:
+                       message="Enrichment processor not configured; downstream intelligence can still run")
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "topic_engine",
+                lambda: run_topic_engine(scan_id, advertiser_id),
+                lambda result: f"Derived {result['completed']} canonical topics from {result['total']} captured landing pages",
+            )
+            warning_count += _run_downstream_stage(
+                scan_id,
+                "campaign_engine",
+                lambda: run_campaign_engine(scan_id, advertiser_id),
+                lambda result: f"Derived {result['completed']} advertiser campaign families from {result.get('creatives', result['creative_links'])} creatives",
+            )
+        else:
+            for key in ("asset_selection", "landing_content", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
                 _stage(scan_id, key, status="skipped", message="Downstream pipeline disabled for this scan")
         _update_lifecycle(scan_id, advertiser_id)
-        final_status = "completed_with_warnings" if missing_processors else "completed"
+        final_status = "completed_with_warnings" if missing_processors or warning_count else "completed"
         warning_message = (
-            "Evidence collection completed, but requested downstream processors were not configured: "
+            "Evidence collection completed; enrichment processors were not configured: "
             + ", ".join(missing_processors)
             if missing_processors else None
         )
         with connect() as conn, conn.cursor() as cur:
-            cur.execute("""UPDATE pi_v2_scan_runs SET status=%s,error_message=%s,finished_at=now(),
+            cur.execute("""UPDATE pi_v2_scan_runs SET status=%s,error_message=%s,warning_count=%s,finished_at=now(),
                 elapsed_seconds=EXTRACT(EPOCH FROM (now()-started_at)),updated_at=now() WHERE id=%s""",
-                (final_status, warning_message, scan_id)); conn.commit()
+                (final_status, warning_message, warning_count + len(missing_processors), scan_id)); conn.commit()
     except Exception as exc:
         message = f"{type(exc).__name__}: {exc}"
         with connect() as conn, conn.cursor() as cur:
@@ -302,6 +333,26 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 last_message=CASE WHEN status='running' THEN %s ELSE last_message END,finished_at=CASE WHEN status='running' THEN now() ELSE finished_at END,
                 updated_at=now() WHERE scan_run_id=%s""", (message, scan_id)); conn.commit()
         print(traceback.format_exc())
+
+
+def _run_downstream_stage(scan_id: int, key: str, processor: Any, message_builder: Any) -> int:
+    _stage(scan_id, key, status="running", message="Running deterministic intelligence processor", active_workers=1)
+    result = processor()
+    warnings = int(result.get("warnings") or 0)
+    failed = int(result.get("failed") or 0)
+    status = "completed_with_warnings" if warnings or failed else "completed"
+    _stage(
+        scan_id,
+        key,
+        status=status,
+        total=int(result.get("total") or 0),
+        completed=int(result.get("completed") or 0),
+        failed=failed,
+        warnings=warnings,
+        message=message_builder(result),
+        active_workers=0,
+    )
+    return warnings + failed
 
 
 def _collect_live(advertiser_url: str, options: ScanOptions, scan_id: int) -> list[dict[str, Any]]:

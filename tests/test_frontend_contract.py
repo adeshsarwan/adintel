@@ -28,5 +28,14 @@ def test_gallery_uses_photo_library_layout():
 
 def test_unconfigured_pipeline_is_not_completed():
     scanner = (ROOT / "app/scanner/service.py").read_text()
+    assert '"landing_content"' in scanner
     assert 'status="not_configured"' in scanner
+    assert "run_topic_engine(scan_id, advertiser_id)" in scanner
+    assert "run_campaign_engine(scan_id, advertiser_id)" in scanner
     assert 'status="completed", total=0, completed=0, message="No deterministic processor configured' not in scanner
+
+
+def test_backfill_does_not_create_campaigns_per_topic():
+    backfill = (ROOT / "app/db/backfill.py").read_text()
+    assert "'campaign:'||md5(advertiser_id||'|'||topic_key)" not in backfill
+    assert "Backfilled from landing/creative relationships" in backfill

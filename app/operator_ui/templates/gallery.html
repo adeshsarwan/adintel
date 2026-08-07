@@ -12,14 +12,19 @@
       </div>
       <div class="gallery-actions">
         <div class="segmented" role="group" aria-label="Media type">
-          <button name="type" value="all" class="segment {% if filters.type == 'all' %}active{% endif %}">All</button>
-          <button name="type" value="image" class="segment {% if filters.type == 'image' %}active{% endif %}">Images</button>
-          <button name="type" value="video" class="segment {% if filters.type == 'video' %}active{% endif %}">Videos</button>
+          <a href="{{ type_urls.all }}" class="segment {% if filters.type == 'all' %}active{% endif %}">All</a>
+          <a href="{{ type_urls.image }}" class="segment {% if filters.type == 'image' %}active{% endif %}">Images</a>
+          <a href="{{ type_urls.video }}" class="segment {% if filters.type == 'video' %}active{% endif %}">Videos</a>
         </div>
       </div>
     </div>
 
     <div class="gallery-filterbar">
+      <input type="hidden" name="type" value="{{ filters.type }}">
+      <input type="hidden" name="advertiser_id" value="{{ filters.advertiser_id }}">
+      <input type="hidden" name="campaign_key" value="{{ filters.campaign_key }}">
+      <input type="hidden" name="topic_key" value="{{ filters.topic_key }}">
+      <input type="hidden" name="landing_key" value="{{ filters.landing_key }}">
       <label class="gallery-search">
         <span>⌕</span>
         <input type="search" name="q" value="{{ filters.q }}" placeholder="Search creative, source, campaign or advertiser">
@@ -33,8 +38,13 @@
         <input type="search" name="advertiser" value="{{ filters.advertiser }}" placeholder="Any advertiser">
       </label>
       <button class="primary filter-apply" type="submit">Apply</button>
-      {% if filters.q or filters.campaign or filters.advertiser or filters.type != 'all' %}<a class="clear-filters" href="/evidence/gallery">Clear</a>{% endif %}
+      {% if filters.q or filters.campaign or filters.advertiser or filters.advertiser_id or filters.campaign_key or filters.topic_key or filters.landing_key or filters.type != 'all' %}<a class="clear-filters" href="{{ clear_filters_url }}">Clear</a>{% endif %}
     </div>
+    {% if active_filters %}
+    <div class="active-filters gallery-active-filters">
+      {% for chip in active_filters %}<span class="filter-chip"><strong>{{ chip.label }}</strong>{{ chip.value }}<a href="{{ chip.clear_url }}" aria-label="Clear {{ chip.label }} filter">×</a></span>{% endfor %}
+    </div>
+    {% endif %}
   </form>
 
   <div class="photo-grid">

@@ -3,7 +3,40 @@
 {% block content %}
 <section class="page-head"><div><p class="eyebrow">{{ section }}</p><h1>{{ title }}</h1><p>{{ description }}</p></div>{% if action_scan %}<button class="primary" data-open-scan>＋ Launch Scan</button>{% endif %}</section>
 <section class="panel"><div class="panel-head"><div><p class="eyebrow">CURRENT DATABASE</p><h2>{{ title }}</h2></div><span class="status">{{ rows|length }} records</span></div>
+{% if active_filters %}
+<div class="active-filters">
+  {% for chip in active_filters %}<span class="filter-chip"><strong>{{ chip.label }}</strong>{{ chip.value }}<a href="{{ chip.clear_url }}" aria-label="Clear {{ chip.label }} filter">×</a></span>{% endfor %}
+  <a class="clear-filters" href="{{ clear_filters_url }}">Clear filters</a>
+</div>
+{% endif %}
+{% if kind == 'campaigns' %}
+<table><thead><tr><th>Campaign</th><th>Type</th><th>Creatives</th><th>Landings</th><th>Topics</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
+{% for row in rows %}<tr>
+<td><strong class="primary-object">{{ row.canonical_title }}</strong></td>
+<td><span class="status">{{ row.campaign_type|human_machine_label }}</span></td>
+<td><a class="count-link" href="/evidence/gallery?campaign_key={{ row.campaign_key }}">{{ row.creative_count|count_label('creative') }}</a></td>
+<td><a class="count-link" href="/evidence/landing-pages?campaign_key={{ row.campaign_key }}">{{ row.landing_count|count_label('landing') }}</a></td>
+<td><a class="count-link" href="/intelligence/topics?campaign_key={{ row.campaign_key }}">{{ row.topic_count|count_label('topic') }}</a></td>
+<td class="meta-cell"><a href="/advertisers/{{ row.advertiser_id }}">{{ row.advertiser_id }}</a></td>
+<td>{{ row.last_seen_at|human_datetime }}</td>
+</tr>{% else %}<tr><td colspan="7" class="empty">No campaigns match these filters.</td></tr>{% endfor %}
+</tbody></table>
+{% elif kind == 'topics' %}
+<table><thead><tr><th>Topic</th><th>Type / Status</th><th>Landings</th><th>Creatives</th><th>Campaigns</th><th>Advertiser</th><th>Last seen</th></tr></thead><tbody>
+{% for row in rows %}<tr>
+<td><strong class="primary-object">{{ row.canonical_title }}</strong></td>
+<td><span class="status">{{ row.topic_type|human_machine_label }} · {{ row.topic_status|human_machine_label }}</span></td>
+<td><a class="count-link" href="/evidence/landing-pages?topic_key={{ row.topic_key }}">{{ row.landing_count|count_label('landing') }}</a></td>
+<td><a class="count-link" href="/evidence/gallery?topic_key={{ row.topic_key }}">{{ row.creative_count|count_label('creative') }}</a></td>
+<td><a class="count-link" href="/intelligence/campaigns?topic_key={{ row.topic_key }}">{{ row.campaign_count|count_label('campaign') }}</a></td>
+<td class="meta-cell"><a href="/advertisers/{{ row.advertiser_id }}">{{ row.advertiser_id }}</a></td>
+<td>{{ row.last_seen_at|human_datetime }}</td>
+</tr>{% else %}<tr><td colspan="7" class="empty">No topics match these filters.</td></tr>{% endfor %}
+</tbody></table>
+{% else %}
 <table><thead><tr>{% for column in columns %}<th>{{ column.label }}</th>{% endfor %}</tr></thead><tbody>
 {% for row in rows %}<tr>{% for column in columns %}<td>{% if column.link_prefix and row[column.key] %}<a href="{{ column.link_prefix }}{{ row[column.key] }}">{{ row[column.key] }}</a>{% elif column.status %}<span class="status {{ row[column.key] }}">{{ row[column.key] }}</span>{% else %}{{ row[column.key] if row[column.key] is not none else '—' }}{% endif %}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ columns|length }}" class="empty">No records yet. Evidence and intelligence will appear after scans complete.</td></tr>{% endfor %}
-</tbody></table></section>
+</tbody></table>
+{% endif %}
+</section>
 {% endblock %}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
+from urllib.parse import urlencode
+
 from fastapi import FastAPI, Form, HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.encoders import jsonable_encoder
@@ -8,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from app.db.migrations import migrate
 from app.db.validation import validate
 from app.operator_ui import queries
+from app.operator_ui.formatters import count_label, human_datetime, human_machine_label
 from app.scanner.service import ScanOptions, parse_advertiser, start_scan
 
 ROOT = Path(__file__).resolve().parent
@@ -15,12 +18,10 @@ app = FastAPI(title="Publisher Intelligence v2")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 templates = Jinja2Templates(directory=ROOT / "templates")
 
-def human_datetime(value):
-    if not value:
-        return "—"
-    return value.astimezone().strftime("%-d-%b-%Y %-I:%M %p")
-
 templates.env.filters["human_datetime"] = human_datetime
+templates.env.filters["human_date_time"] = human_datetime
+templates.env.filters["human_machine_label"] = human_machine_label
+templates.env.filters["count_label"] = count_label
 
 @app.on_event("startup")
 def startup():
@@ -29,6 +30,50 @@ def startup():
 
 def render(request: Request, name: str, context: dict):
     return templates.TemplateResponse(request=request, name=name, context={"request": request, **context})
+
+
+RELATIONSHIP_FILTERS = ("advertiser_id", "campaign_key", "topic_key", "landing_key")
+
+
+def relationship_filters(**values: str) -> dict[str, str]:
+    return {key: str(values.get(key) or "").strip() for key in RELATIONSHIP_FILTERS}
+
+
+def filter_query(filters: dict[str, str], *, include_type: bool = True, overrides: dict[str, str] | None = None) -> str:
+    merged = {**filters, **(overrides or {})}
+    params = {
+        key: value
+        for key, value in merged.items()
+        if value and (include_type or key != "type") and not (key == "type" and value == "all")
+    }
+    return urlencode(params)
+
+
+def filter_url(path: str, filters: dict[str, str], *, overrides: dict[str, str] | None = None) -> str:
+    query = filter_query(filters, overrides=overrides)
+    return f"{path}?{query}" if query else path
+
+
+def active_filter_chips(path: str, filters: dict[str, str], labels: dict[str, str]) -> list[dict[str, str]]:
+    chip_titles = {
+        "advertiser_id": "Advertiser",
+        "campaign_key": "Campaign",
+        "topic_key": "Topic",
+        "landing_key": "Landing",
+    }
+    chips = []
+    for key in RELATIONSHIP_FILTERS:
+        if not filters.get(key):
+            continue
+        next_filters = {**filters, key: ""}
+        chips.append({
+            "key": key,
+            "label": chip_titles[key],
+            "value": labels.get(key) or filters[key],
+            "clear_url": filter_url(path, next_filters),
+        })
+    return chips
+
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request):
@@ -76,8 +121,8 @@ def validation_page(request: Request):
 LIST_PAGES = {
     "landing-pages": ("LIVE EVIDENCE", "Landing Pages", "Captured and normalized advertiser destinations with lifecycle and observation state."),
     "gallery": ("LIVE EVIDENCE", "Creative Gallery", "Image and video evidence in one visual explorer."),
-    "campaigns": ("DERIVED INTELLIGENCE", "Campaigns", "Long-lived internal marketing concepts inferred from linked evidence."),
-    "topics": ("DERIVED INTELLIGENCE", "Topics", "Versioned deterministic topics traceable to creatives and landing pages."),
+    "campaigns": ("DERIVED INTELLIGENCE", "Campaigns", "Advertiser paid-acquisition families inferred from landing, creative, asset, and topic evidence."),
+    "topics": ("DERIVED INTELLIGENCE", "Topics", "Canonical landing-page content stories for publisher inventory, with source evidence preserved."),
     "story-opportunities": ("DERIVED INTELLIGENCE", "Story Opportunities", "Evidence-backed content opportunities for content-arbitrage advertisers."),
     "game-opportunities": ("DERIVED INTELLIGENCE", "Game Opportunities", "Evidence-backed game and app opportunities for H5 advertisers."),
     "scan-runs": ("OPERATIONS", "Scan Runs", "Every advertiser collection run with status, limits, and evidence totals."),
@@ -87,8 +132,8 @@ LIST_PAGES = {
 
 COLUMNS = {
 
-    "campaigns": [("advertiser_id","Advertiser"),("canonical_title","Campaign"),("latest_scan_status","Status"),("total_observations","Observations"),("distinct_scan_dates","Scan dates"),("last_seen_at","Last seen")],
-    "topics": [("advertiser_id","Advertiser"),("canonical_title","Topic"),("topic_type","Type"),("vertical","Vertical"),("latest_scan_status","Status"),("total_observations","Observations")],
+    "campaigns": [("canonical_title","Campaign"),("campaign_type","Type"),("creative_count","Creatives"),("landing_count","Landings"),("topic_count","Topics"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
+    "topics": [("canonical_title","Topic"),("topic_summary","Type / Status"),("landing_count","Landings"),("creative_count","Creatives"),("campaign_count","Campaigns"),("advertiser_id","Advertiser"),("last_seen_at","Last seen")],
     "story-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
     "game-opportunities": [("id","ID"),("advertiser_id","Advertiser"),("title","Opportunity"),("status","Status"),("evidence_score","Score"),("generated_at","Generated")],
     "scan-runs": [("id","Run"),("status","Status"),("requested_limit","Requested"),("discovered_creatives","Creatives"),("discovered_landings","Landings"),("started_at","Started"),("finished_at","Finished"),("elapsed_seconds","Duration (s)"),("region","Region"),("advertiser_id","Advertiser")],
@@ -97,7 +142,7 @@ COLUMNS = {
 }
 
 def column_defs(kind: str):
-    status_keys = {"status", "latest_scan_status", "capture_status", "download_status"}
+    status_keys = {"status", "latest_scan_status", "capture_status", "download_status", "topic_status"}
     defs = []
     for key, label in COLUMNS[kind]:
         link_prefix = None
@@ -109,13 +154,80 @@ def column_defs(kind: str):
     return defs
 
 @app.get("/evidence/landing-pages", response_class=HTMLResponse)
-def landing_pages_page(request: Request):
-    return render(request, "landing_pages.html", {"rows": queries.landing_pages()})
+def landing_pages_page(
+    request: Request,
+    advertiser_id: str = Query(""),
+    campaign_key: str = Query(""),
+    topic_key: str = Query(""),
+    landing_key: str = Query(""),
+):
+    filters = relationship_filters(
+        advertiser_id=advertiser_id,
+        campaign_key=campaign_key,
+        topic_key=topic_key,
+        landing_key=landing_key,
+    )
+    labels = queries.relationship_filter_labels(filters)
+    return render(
+        request,
+        "landing_pages.html",
+        {
+            "rows": queries.landing_pages(filters),
+            "filters": filters,
+            "active_filters": active_filter_chips("/evidence/landing-pages", filters, labels),
+            "clear_filters_url": "/evidence/landing-pages",
+        },
+    )
 
 @app.get("/evidence/gallery", response_class=HTMLResponse)
-def gallery_page(request: Request, type: str = Query("all"), q: str = Query(""), advertiser: str = Query(""), campaign: str = Query("")):
-    filters = {"type": type if type in {"all", "image", "video"} else "all", "q": q.strip(), "advertiser": advertiser.strip(), "campaign": campaign.strip()}
-    return render(request, "gallery.html", {"rows": queries.gallery(**{"asset_type": filters["type"], "search": filters["q"], "advertiser": filters["advertiser"], "campaign": filters["campaign"]}), "filters": filters})
+def gallery_page(
+    request: Request,
+    type: str = Query("all"),
+    q: str = Query(""),
+    advertiser: str = Query(""),
+    campaign: str = Query(""),
+    advertiser_id: str = Query(""),
+    campaign_key: str = Query(""),
+    topic_key: str = Query(""),
+    landing_key: str = Query(""),
+):
+    filters = {
+        "type": type if type in {"all", "image", "video"} else "all",
+        "q": q.strip(),
+        "advertiser": advertiser.strip(),
+        "campaign": campaign.strip(),
+        **relationship_filters(
+            advertiser_id=advertiser_id,
+            campaign_key=campaign_key,
+            topic_key=topic_key,
+            landing_key=landing_key,
+        ),
+    }
+    labels = queries.relationship_filter_labels(filters)
+    type_urls = {
+        media_type: filter_url("/evidence/gallery", filters, overrides={"type": media_type})
+        for media_type in ("all", "image", "video")
+    }
+    return render(
+        request,
+        "gallery.html",
+        {
+            "rows": queries.gallery(
+                asset_type=filters["type"],
+                search=filters["q"],
+                advertiser=filters["advertiser"],
+                campaign=filters["campaign"],
+                advertiser_id=filters["advertiser_id"],
+                campaign_key=filters["campaign_key"],
+                topic_key=filters["topic_key"],
+                landing_key=filters["landing_key"],
+            ),
+            "filters": filters,
+            "type_urls": type_urls,
+            "active_filters": active_filter_chips("/evidence/gallery", filters, labels),
+            "clear_filters_url": "/evidence/gallery",
+        },
+    )
 
 @app.get("/evidence/{kind}", response_class=HTMLResponse)
 def evidence_legacy_redirect(kind: str):
@@ -125,11 +237,40 @@ def evidence_legacy_redirect(kind: str):
     raise HTTPException(404)
 
 @app.get("/intelligence/{kind}", response_class=HTMLResponse)
-def intelligence_listing(request: Request, kind: str):
+def intelligence_listing(
+    request: Request,
+    kind: str,
+    advertiser_id: str = Query(""),
+    campaign_key: str = Query(""),
+    topic_key: str = Query(""),
+    landing_key: str = Query(""),
+):
     if kind not in {"campaigns", "topics", "story-opportunities", "game-opportunities"}:
         raise HTTPException(404)
     section, title, description = LIST_PAGES[kind]
-    return render(request, "listing.html", {"section": section, "title": title, "description": description, "rows": queries.listing(kind), "columns": column_defs(kind), "action_scan": False})
+    filters = relationship_filters(
+        advertiser_id=advertiser_id,
+        campaign_key=campaign_key,
+        topic_key=topic_key,
+        landing_key=landing_key,
+    )
+    labels = queries.relationship_filter_labels(filters)
+    return render(
+        request,
+        "listing.html",
+        {
+            "kind": kind,
+            "section": section,
+            "title": title,
+            "description": description,
+            "rows": queries.listing(kind, filters),
+            "columns": column_defs(kind),
+            "filters": filters,
+            "active_filters": active_filter_chips(f"/intelligence/{kind}", filters, labels),
+            "clear_filters_url": f"/intelligence/{kind}",
+            "action_scan": False,
+        },
+    )
 
 @app.get("/operations/{kind}", response_class=HTMLResponse)
 def operations_listing(request: Request, kind: str):

@@ -11,8 +11,13 @@ def test_observation_uniqueness_contracts_exist():
 
 def test_evidence_and_intelligence_tables_exist():
     sql=schema_text()
-    required=['pi_v2_creatives','pi_v2_landing_pages','pi_v2_assets','pi_v2_topics','pi_v2_campaigns','pi_v2_story_opportunities','pi_v2_game_opportunities']
+    required=['pi_v2_creatives','pi_v2_landing_pages','pi_v2_landing_content','pi_v2_assets','pi_v2_topics','pi_v2_campaigns','pi_v2_story_opportunities','pi_v2_game_opportunities']
     for table in required: assert table in sql
+
+def test_campaign_legacy_audit_columns_exist():
+    sql=schema_text()
+    assert 'legacy_derivation' in sql
+    assert 'evidence_scope' in sql
 
 def test_alpha_tables_are_preserved():
     sql=schema_text()
