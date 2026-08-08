@@ -69,7 +69,7 @@ class PublicVexulorPurgeVerifier:
                 body = response.text
                 if (
                     200 <= status_code < 300
-                    and "No stories are published yet." in body
+                    and "No stories have been published yet." in body
                     and 'class="story-row"' not in body
                 ):
                     return {"ok": True, "url": url, "status_code": status_code}

@@ -9,6 +9,7 @@ from app.publishing.vexulor_renderer import (
     SITE_CSS,
     STORIES_PER_PAGE,
     content_hash,
+    related_stories_for,
     render_index_page,
     render_story_page,
 )
@@ -48,15 +49,16 @@ class VexulorSiteBuilder:
 
         rendered_stories: dict[int, RenderedStory] = {}
         for story in stories:
-            rendered_stories[story["id"]] = self._render_story_page(story, css_path)
+            related_stories = related_stories_for(story, homepage_stories)
+            rendered_stories[story["id"]] = self._render_story_page(story, css_path, related_stories)
 
         index_paths = self._render_indexes(homepage_stories)
         return RenderedSite(stories=rendered_stories, index_paths=index_paths, css_path=css_path)
 
-    def _render_story_page(self, story: dict, css_path: Path) -> RenderedStory:
+    def _render_story_page(self, story: dict, css_path: Path, related_stories: list[dict]) -> RenderedStory:
         slug = story["slug"]
         canonical_url = f"{self.base_url}/stories/{slug}/"
-        story_html = render_story_page(story, base_url=self.base_url)
+        story_html = render_story_page(story, related_stories=related_stories, base_url=self.base_url)
 
         story_dir = self.dist_dir / "stories" / slug
         story_dir.mkdir(parents=True, exist_ok=True)

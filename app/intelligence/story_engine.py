@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 from app.db.connection import connect
 from app.intelligence.story_fingerprint import (
@@ -247,6 +248,7 @@ def _create_story(
         "tags": [],
         "image_prompts": [],
         "social_snippets": [],
+        "generated_content": {},
     }
     if generator:
         try:
@@ -265,6 +267,7 @@ def _create_story(
                     "tags": output.tags,
                     "image_prompts": output.image_prompts,
                     "social_snippets": output.social_snippets,
+                    "generated_content": output.structured_content(),
                 }
             )
         except Exception as exc:
@@ -274,9 +277,9 @@ def _create_story(
     cur.execute(
         """INSERT INTO pi_v2_stories(
              story_key,canonical_headline,slug,source_language,summary,body,seo_title,seo_description,tags,
-             image_prompts,social_snippets,status,generation_status,generation_version,generation_error,
+             image_prompts,social_snippets,generated_content,status,generation_status,generation_version,generation_error,
              first_seen_at,last_seen_at
-           ) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'draft',%s,%s,%s,%s,%s)
+           ) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,'draft',%s,%s,%s,%s,%s)
            ON CONFLICT(story_key) DO UPDATE SET
              last_seen_at=GREATEST(pi_v2_stories.last_seen_at,EXCLUDED.last_seen_at),updated_at=now()
            RETURNING id""",
@@ -292,6 +295,7 @@ def _create_story(
             values["tags"],
             values["image_prompts"],
             values["social_snippets"],
+            json.dumps(values["generated_content"], default=str),
             generation_status,
             generation_version,
             generation_error,
@@ -384,6 +388,8 @@ def _generation_input(row: dict[str, Any], fingerprint: StoryFingerprint) -> Sto
 
 
 def generation_input_from_row(row: dict[str, Any], fingerprint: StoryFingerprint) -> StoryGenerationInput:
+    source_pages = row.get("source_pages") or _source_pages_from_rows([row])
+    external_resource_candidates = row.get("external_resource_candidates") or _external_resource_candidates_from_rows([row])
     return StoryGenerationInput(
         source_title=source_title(row),
         page_title=row.get("page_title"),
@@ -399,5 +405,57 @@ def generation_input_from_row(row: dict[str, Any], fingerprint: StoryFingerprint
             "event_date": fingerprint.event_date.isoformat() if fingerprint.event_date else None,
             "entities": list(fingerprint.entity_signature),
             "keywords": list(fingerprint.keyword_signature),
+            "source_page_count": len(source_pages),
         },
+        external_resource_candidates=external_resource_candidates,
+        source_pages=source_pages,
     )
+
+
+def _source_pages_from_rows(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    pages = []
+    for row in rows:
+        url = _source_url(row)
+        page = {
+            "landing_key": str(row.get("landing_key") or ""),
+            "title": str(row.get("page_title") or row.get("h1") or source_title(row)),
+        }
+        if url:
+            page["url"] = url
+        pages.append(page)
+    return pages
+
+
+def _external_resource_candidates_from_rows(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        for key in ("final_url", "fetched_url", "canonical_url"):
+            url = str(row.get(key) or "").strip()
+            if not url or url in seen or not _is_http_url(url):
+                continue
+            label = str(row.get("page_title") or row.get("h1") or row.get("domain") or "Source page").strip()
+            candidates.append(
+                {
+                    "url": url,
+                    "label": label[:120] or "Source page",
+                    "source": "captured_landing_content",
+                    "landing_key": str(row.get("landing_key") or ""),
+                    "evidence_field": key,
+                }
+            )
+            seen.add(url)
+    return candidates[:12]
+
+
+def _source_url(row: dict[str, Any]) -> str | None:
+    for key in ("final_url", "fetched_url", "canonical_url", "original_url", "normalized_url"):
+        url = str(row.get(key) or "").strip()
+        if _is_http_url(url):
+            return url
+    return None
+
+
+def _is_http_url(value: str) -> bool:
+    parsed = urlparse(value)
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)

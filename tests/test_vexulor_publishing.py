@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -39,6 +40,70 @@ def story_fixture(**overrides):
     return story
 
 
+def structured_story_fixture(**overrides):
+    story = story_fixture(
+        generated_content={
+            "headline": "How to Choose a Remote Nursing Program",
+            "slug": "remote-nursing-program-guide-a1b2c3d4",
+            "deck": "A practical guide to comparing remote nursing programs before you enroll.",
+            "brief": {
+                "intro": [
+                    "Remote nursing programs can be convenient, but the useful differences are in accreditation, placement support, and total cost.",
+                    "A short review can help students separate flexible programs from weak fits.",
+                ],
+                "key_takeaways": [
+                    "Confirm accreditation before comparing tuition.",
+                    "Ask how clinical placement support works.",
+                    "Compare total fees, not only headline tuition.",
+                ],
+            },
+            "article": {
+                "introduction": [
+                    "Choosing a remote nursing program starts with verifying whether the program can actually support the career outcome you want."
+                ],
+                "sections": [
+                    {
+                        "heading": "Start with accreditation",
+                        "body": [
+                            "Accreditation affects licensing eligibility, transfer options, and whether employers will recognize the program."
+                        ],
+                    },
+                    {
+                        "heading": "Compare placement support",
+                        "body": [
+                            "Clinical placement details matter because remote coursework still depends on real local practice requirements."
+                        ],
+                    },
+                    {
+                        "heading": "Review total costs",
+                        "body": [
+                            "Students should compare fees, materials, travel, and any repeated assessment costs alongside tuition."
+                        ],
+                    },
+                ],
+                "conclusion": ["The strongest option is usually the one that makes accreditation, placement, and total cost easy to verify."],
+            },
+            "faq": [
+                {"question": "Can nursing programs be fully remote?", "answer": "Coursework may be remote, but clinical requirements are usually in person."}
+            ],
+            "pros": ["Flexible coursework", "Easier schedule planning"],
+            "cons": ["Clinical placement can still be local", "Costs vary by program"],
+            "external_resources": [
+                {
+                    "label": "Program information",
+                    "url": "https://example.com/remote-nursing",
+                    "context": "Captured source page used for this guide.",
+                }
+            ],
+            "tags": ["education", "nursing"],
+            "image_prompts": ["Editorial desk with nursing textbooks"],
+            "social_snippets": ["Compare remote nursing programs with confidence."],
+        }
+    )
+    story.update(overrides)
+    return story
+
+
 class FakeOpenAIResponse:
     status_code = 200
 
@@ -53,7 +118,23 @@ class FakeOpenAIResponse:
                         "content": """{
                           "headline": "Remote Nursing Program Guide",
                           "slug": "remote-nursing-program-guide",
+                          "deck": "Compare remote nursing options before enrolling.",
                           "summary": "Compare remote nursing options.",
+                          "brief": {
+                            "intro": ["Start with accreditation before comparing program promises."],
+                            "key_takeaways": ["Accreditation matters.", "Placement support matters."]
+                          },
+                          "article": {
+                            "introduction": ["Start with accreditation."],
+                            "sections": [
+                              {"heading": "Compare placement support", "body": ["Then compare costs and clinical placement support."]}
+                            ],
+                            "conclusion": ["Choose the program with the clearest requirements."]
+                          },
+                          "faq": [{"question": "Can programs be remote?", "answer": "Some coursework can be remote."}],
+                          "pros": ["Flexible study"],
+                          "cons": ["Clinical work may be in person"],
+                          "external_resources": [{"label": "Source", "url": "https://example.com/remote-nursing"}],
                           "body": "Start with accreditation. Then compare costs and clinical placement support.",
                           "seo_title": "Remote Nursing Program Guide",
                           "seo_description": "Learn how to compare remote nursing programs.",
@@ -80,35 +161,70 @@ def test_openai_story_generator_parses_structured_json_without_live_api():
     client = FakeOpenAIClient()
     generator = OpenAIStoryGenerator(api_key="test-key", model="test-model", client=client)
 
+    source = {
+        "landing_key": "L1",
+        "page_title": "Remote Nursing Program Guide",
+        "h1": "Remote Nursing Program Guide",
+        "meta_description": "Compare remote nursing options.",
+        "normalized_text": "Compare remote nursing programs.",
+        "fetched_url": "https://example.com/remote-nursing",
+        "source_language": "en",
+    }
     output = generator.generate(
         story_generation_service.generation_input_from_row(
-            {
-                "landing_key": "L1",
-                "page_title": "Remote Nursing Program Guide",
-                "h1": "Remote Nursing Program Guide",
-                "meta_description": "Compare remote nursing options.",
-                "normalized_text": "Compare remote nursing programs.",
-                "fetched_url": "https://example.com/remote-nursing",
-                "source_language": "en",
-            },
-            story_generation_service.build_story_fingerprint(
-                {
-                    "page_title": "Remote Nursing Program Guide",
-                    "h1": "Remote Nursing Program Guide",
-                    "meta_description": "Compare remote nursing options.",
-                    "normalized_text": "Compare remote nursing programs.",
-                    "fetched_url": "https://example.com/remote-nursing",
-                    "source_language": "en",
-                }
-            ),
+            source,
+            story_generation_service.build_story_fingerprint(source),
         )
     )
 
     assert output.headline == "Remote Nursing Program Guide"
     assert output.slug == "remote-nursing-program-guide"
+    assert output.deck == "Compare remote nursing options before enrolling."
+    assert output.article["sections"][0]["heading"] == "Compare placement support"
+    assert output.external_resources == [{"label": "Source", "url": "https://example.com/remote-nursing"}]
     assert output.tags == ["education", "nursing"]
-    assert output.generation_version == "openai:test-model:vexulor-story-v1"
+    assert output.generation_version == "openai:test-model:vexulor-story-v2"
     assert client.requests[0]["headers"]["Authorization"] == "Bearer test-key"
+    request_payload = json.loads(client.requests[0]["json"]["messages"][1]["content"])
+    assert request_payload["allowed_external_resources"][0]["url"] == "https://example.com/remote-nursing"
+
+
+class InventedUrlResponse(FakeOpenAIResponse):
+    def json(self):
+        data = super().json()
+        content = json.loads(data["choices"][0]["message"]["content"])
+        content["external_resources"] = [
+            {"label": "Allowed", "url": "https://example.com/remote-nursing"},
+            {"label": "Invented", "url": "https://invented.example/not-evidence"},
+        ]
+        data["choices"][0]["message"]["content"] = json.dumps(content)
+        return data
+
+
+class InventedUrlClient(FakeOpenAIClient):
+    def post(self, url, *, headers, json):
+        self.requests.append({"url": url, "headers": headers, "json": json})
+        return InventedUrlResponse()
+
+
+def test_openai_story_generator_rejects_invented_external_urls():
+    client = InventedUrlClient()
+    generator = OpenAIStoryGenerator(api_key="test-key", model="test-model", client=client)
+    source = {
+        "landing_key": "L1",
+        "page_title": "Remote Nursing Program Guide",
+        "h1": "Remote Nursing Program Guide",
+        "meta_description": "Compare remote nursing options.",
+        "normalized_text": "Compare remote nursing programs.",
+        "fetched_url": "https://example.com/remote-nursing",
+        "source_language": "en",
+    }
+
+    output = generator.generate(
+        story_generation_service.generation_input_from_row(source, story_generation_service.build_story_fingerprint(source))
+    )
+
+    assert output.external_resources == [{"label": "Allowed", "url": "https://example.com/remote-nursing"}]
 
 
 def test_missing_openai_key_uses_friendly_message(monkeypatch):
@@ -183,7 +299,7 @@ class FakeGenerationCursor:
         if "SELECT * FROM pi_v2_stories" in sql:
             self.last = dict(self.state["story"])
         elif "FROM pi_v2_landing_story_links" in sql:
-            self.last = dict(self.state["source"])
+            self.last = [dict(source) for source in self.state["sources"]]
         elif "generation_status='generating'" in sql:
             self.state["story"]["generation_status"] = "generating"
             self.last = None
@@ -198,6 +314,7 @@ class FakeGenerationCursor:
                 tags,
                 image_prompts,
                 social_snippets,
+                generated_content,
                 version,
                 _story_id,
             ) = params
@@ -212,6 +329,7 @@ class FakeGenerationCursor:
                     "tags": tags,
                     "image_prompts": image_prompts,
                     "social_snippets": social_snippets,
+                    "generated_content": json.loads(generated_content),
                     "generation_status": "generated",
                     "generation_version": version,
                     "generation_error": None,
@@ -228,6 +346,9 @@ class FakeGenerationCursor:
 
     def fetchone(self):
         return self.last
+
+    def fetchall(self):
+        return self.last or []
 
 
 class FakeGenerationConnection:
@@ -254,6 +375,17 @@ class StaticGenerator:
             slug="generated-headline",
             summary="Generated summary",
             body="Generated body",
+            deck="Generated deck",
+            brief={"intro": ["Generated brief paragraph"], "key_takeaways": ["Generated takeaway"]},
+            article={
+                "introduction": ["Generated article introduction"],
+                "sections": [{"heading": "Generated section", "body": ["Generated section body"]}],
+                "conclusion": ["Generated conclusion"],
+            },
+            faq=[{"question": "Generated question?", "answer": "Generated answer."}],
+            pros=["Generated pro"],
+            cons=["Generated con"],
+            external_resources=[{"label": "Source", "url": "https://example.com/source"}],
             seo_title="Generated SEO",
             seo_description="Generated description",
             tags=["tag"],
@@ -266,7 +398,8 @@ class StaticGenerator:
 def generation_state():
     return {
         "story": story_fixture(generation_status="pending", body=None),
-        "source": {
+        "sources": [
+            {
             "landing_key": "L1",
             "capture_status": "captured",
             "page_title": "Source title",
@@ -281,7 +414,24 @@ def generation_state():
             "path": "/source",
             "scan_run_id": 1,
             "scanned_at": datetime(2026, 8, 7, tzinfo=timezone.utc),
-        },
+            },
+            {
+                "landing_key": "L2",
+                "capture_status": "captured",
+                "page_title": "Second source",
+                "h1": "Second source",
+                "meta_description": "Second summary",
+                "normalized_text": "Second source body.",
+                "fetched_url": "https://example.com/second",
+                "source_language": "en",
+                "final_url": "https://example.com/second",
+                "original_url": "https://example.com/second",
+                "domain": "example.com",
+                "path": "/second",
+                "scan_run_id": 1,
+                "scanned_at": datetime(2026, 8, 7, tzinfo=timezone.utc),
+            },
+        ],
     }
 
 
@@ -300,6 +450,8 @@ def test_generate_story_writes_structured_story_content(monkeypatch):
     assert state["story"]["generation_status"] == "generated"
     assert state["story"]["canonical_headline"] == "Generated Headline"
     assert state["story"]["body"] == "Generated body"
+    assert state["story"]["generated_content"]["article"]["sections"][0]["heading"] == "Generated section"
+    assert state["story"]["generated_content"]["external_resources"][0]["url"] == "https://example.com/source"
     assert state["story"]["slug"] == "remote-nursing-program-guide-a1b2c3d4"
 
 
@@ -333,6 +485,89 @@ def test_renderer_creates_story_page_and_homepage_without_internal_data():
     assert "advertiser-should-not-render" not in story_html
     assert "/stories/remote-nursing-program-guide-a1b2c3d4/" in homepage_html
     assert "Latest Stories" in homepage_html
+
+
+def test_renderer_outputs_staged_story_article_and_ad_contract():
+    story = structured_story_fixture()
+    story_html = render_story_page(story)
+
+    assert 'data-story-state="pre-content"' in story_html
+    assert 'data-story-state="brief"' in story_html
+    assert 'data-story-state="full"' in story_html
+    assert "Continue to unlock this guide." in story_html
+    assert "Story Brief" in story_html
+    assert "Choosing a remote nursing program starts" in story_html
+    assert "Start with accreditation" in story_html
+    assert 'href="#section-1-start-with-accreditation"' in story_html
+    assert '<details class="mobile-toc">' in story_html
+    assert story_html.count("REWARDED AD PLACEHOLDER") == 2
+    for slot, ad_format in [
+        ("rewarded-unlock", "rewarded"),
+        ("top-brief", "display"),
+        ("rewarded-brief", "rewarded"),
+        ("top-article", "display"),
+        ("in-article", "display"),
+        ("mid-article", "display"),
+        ("bottom-article", "display"),
+        ("anchor-article", "anchor"),
+    ]:
+        assert f'data-ad-slot="{slot}"' in story_html
+        assert f'data-ad-format="{ad_format}"' in story_html
+
+
+def test_renderer_keeps_full_article_in_initial_html_for_seo():
+    story_html = render_story_page(structured_story_fixture())
+
+    article_index = story_html.index("Choosing a remote nursing program starts")
+    script_index = story_html.index("<script>")
+    assert article_index < script_index
+    assert "Clinical placement details matter" in story_html
+
+
+def test_renderer_external_resources_require_valid_urls_and_render_cleanly_when_missing():
+    story = structured_story_fixture()
+    story["generated_content"]["external_resources"] = [
+        {"label": "Bad", "url": "not-a-url"},
+        {"label": "Also bad", "url": "ftp://example.com/file"},
+    ]
+
+    story_html = render_story_page(story)
+
+    assert "External Resources" not in story_html
+    assert "not-a-url" not in story_html
+
+
+def test_site_builder_related_stories_are_published_local_matches(tmp_path):
+    current = structured_story_fixture(id=7, status="draft")
+    published = structured_story_fixture(
+        id=8,
+        story_key="story:published",
+        slug="published-nursing-guide",
+        canonical_headline="Published Nursing Guide",
+        status="published",
+        tags=["education", "nursing"],
+    )
+    unpublished = structured_story_fixture(
+        id=9,
+        story_key="story:unpublished",
+        slug="unpublished-nursing-guide",
+        canonical_headline="Unpublished Nursing Guide",
+        status="draft",
+        tags=["education", "nursing"],
+    )
+    published["generated_content"]["headline"] = "Published Nursing Guide"
+    unpublished["generated_content"]["headline"] = "Unpublished Nursing Guide"
+
+    VexulorSiteBuilder(tmp_path, base_url="https://vexulor.site").render_batch(
+        [current],
+        [current, unpublished, published],
+    )
+    story_html = (tmp_path / "dist" / "stories" / current["slug"] / "index.html").read_text()
+
+    assert "/stories/published-nursing-guide/" in story_html
+    assert "Published Nursing Guide" in story_html
+    assert "unpublished-nursing-guide" not in story_html
+    assert "Unpublished Nursing Guide" not in story_html
 
 
 def test_site_builder_writes_story_homepage_and_css(tmp_path):
@@ -423,7 +658,7 @@ def test_purge_vexulor_public_output_cleans_and_pushes_only_dist(tmp_path):
     assert not (repo / "dist" / "page").exists()
     assert (repo / "dist" / "assets" / "site.css").read_text() == "keep me\n"
     index_html = (repo / "dist" / "index.html").read_text()
-    assert "No stories are published yet." in index_html
+    assert "No stories have been published yet." in index_html
     assert 'class="story-row"' not in index_html
     assert (repo / "package.json").read_text() == '{"name":"fake-vexulor"}\n'
     assert (repo / "wrangler.toml").read_text() == "name = \"fake\"\n"
