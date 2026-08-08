@@ -14,7 +14,7 @@ from app.intelligence import story_generator as story_generator_module
 from app.intelligence.story_generator import OpenAIStoryGenerator, StoryGenerationError, StoryGenerationOutput
 from app.publishing.github_publisher import CommandResult, GitHubPublisher, GitPublishResult, GitPublisherError
 from app.publishing import full_clean as full_clean_module
-from app.publishing.publication_service import PublicationWorkflow, VerificationResult, visible_live_url
+from app.publishing.publication_service import PublicationWorkflow, PublicUrlVerifier, VerificationResult, visible_live_url
 from app.publishing.site_builder import RenderedSite, RenderedStory, VexulorSiteBuilder
 from app.publishing.vexulor_renderer import canonical_story_url, render_homepage, render_story_page
 
@@ -980,6 +980,39 @@ class FakeVerifier:
         if self.success:
             return VerificationResult(True, status_code=200)
         return VerificationResult(False, status_code=404, error="not deployed")
+
+
+class StaticVerifierResponse:
+    status_code = 200
+
+    def __init__(self, text):
+        self.text = text
+
+
+class StaticVerifierClient:
+    def __init__(self, text):
+        self.text = text
+        self.urls = []
+
+    def get(self, url):
+        self.urls.append(url)
+        return StaticVerifierResponse(self.text)
+
+
+def test_public_url_verifier_accepts_html_escaped_headline():
+    client = StaticVerifierClient(
+        '<main data-story-slug="story-slug"><h1>Unlock Your Marketing Potential with CIM&#x27;s Course</h1></main>'
+    )
+    verifier = PublicUrlVerifier(attempts=1, client=client, sleeper=lambda _seconds: None)
+
+    result = verifier.verify(
+        "https://vexulor.site/stories/story-slug/",
+        headline="Unlock Your Marketing Potential with CIM's Course",
+        slug="story-slug",
+    )
+
+    assert result.success is True
+    assert client.urls == ["https://vexulor.site/stories/story-slug/"]
 
 
 def workflow(tmp_path, *, store=None, publisher=None, verifier=None):

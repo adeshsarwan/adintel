@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,7 +100,8 @@ class PublicUrlVerifier:
                 response = self.client.get(url)
                 status_code = response.status_code
                 body = response.text
-                if 200 <= status_code < 300 and headline in body and f'data-story-slug="{slug}"' in body:
+                headline_found = headline in body or html.escape(headline) in body
+                if 200 <= status_code < 300 and headline_found and f'data-story-slug="{slug}"' in body:
                     return VerificationResult(True, status_code=status_code)
                 last_error = f"HTTP {status_code}; expected story marker/headline not found"
             except httpx.HTTPError as exc:
