@@ -109,7 +109,7 @@ def generate_story(story_id: int, *, generator: StoryGenerator | None = None) ->
         conn.commit()
 
     try:
-        output = generator.generate(payload)
+        output = generator.generate(payload).sanitized()
     except Exception as exc:
         error = str(exc)[:500]
         with connect() as conn, conn.cursor() as cur:

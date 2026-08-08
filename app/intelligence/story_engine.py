@@ -252,7 +252,7 @@ def _create_story(
     }
     if generator:
         try:
-            output = generator.generate(_generation_input(row, fingerprint))
+            output = generator.generate(_generation_input(row, fingerprint)).sanitized()
             generated = True
             generation_status = "generated"
             generation_version = output.generation_version

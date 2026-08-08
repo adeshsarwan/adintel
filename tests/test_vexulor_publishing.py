@@ -18,6 +18,8 @@ from app.publishing.publication_service import PublicationWorkflow, Verification
 from app.publishing.site_builder import RenderedSite, RenderedStory, VexulorSiteBuilder
 from app.publishing.vexulor_renderer import canonical_story_url, render_homepage, render_story_page
 
+ILLEGAL_CONTROL_CHARS = "\x00\x01\x08\x0b\x0c\x0e\x1f\x7f\x85"
+
 
 def story_fixture(**overrides):
     story = {
@@ -38,6 +40,16 @@ def story_fixture(**overrides):
     }
     story.update(overrides)
     return story
+
+
+def has_illegal_control_chars(value):
+    if isinstance(value, str):
+        return any(char in value for char in ILLEGAL_CONTROL_CHARS)
+    if isinstance(value, list):
+        return any(has_illegal_control_chars(item) for item in value)
+    if isinstance(value, dict):
+        return any(has_illegal_control_chars(key) or has_illegal_control_chars(item) for key, item in value.items())
+    return False
 
 
 def structured_story_fixture(**overrides):
@@ -227,6 +239,52 @@ def test_openai_story_generator_rejects_invented_external_urls():
     assert output.external_resources == [{"label": "Allowed", "url": "https://example.com/remote-nursing"}]
 
 
+def test_structured_content_removes_jsonb_illegal_control_characters():
+    output = StoryGenerationOutput(
+        headline="Head\x00line\x01\tkeeps-tab",
+        slug="slug",
+        summary="Summary\x08 keeps\nnewline",
+        body="Body\x0b keeps\rcarriage return",
+        deck="Deck\x0c",
+        brief={
+            "intro": ["Intro\x00 text", "Tabbed\tline"],
+            "bad\x00key": "bad\x1fvalue",
+            "key_takeaways": ["Takeaway\x7f", "Return\rline"],
+        },
+        article={
+            "introduction": ["Intro\x85 paragraph"],
+            "sections": [{"heading": "Heading\x00", "body": ["Body\x01 text"]}],
+            "conclusion": ["Conclusion\nline"],
+        },
+        faq=[{"question": "Question\x08?", "answer": "Answer\x0b."}],
+        pros=["Pro\x0c"],
+        cons=["Con\x0e"],
+        external_resources=[{"label": "Label\x1f", "url": "https://example.com/source", "context": "Context\x7f"}],
+        seo_title="SEO\x00",
+        seo_description="Description\x01",
+        tags=["tag\x08"],
+        image_prompts=["image\x0b"],
+        social_snippets=["social\x85"],
+    )
+
+    sanitized = output.sanitized()
+    content = sanitized.structured_content()
+    serialized = json.dumps(content)
+
+    assert not has_illegal_control_chars(sanitized.summary)
+    assert not has_illegal_control_chars(sanitized.body)
+    assert not has_illegal_control_chars(content)
+    assert "\\u0000" not in serialized
+    assert "\\u0001" not in serialized
+    assert "\\u007f" not in serialized
+    assert "\\u0085" not in serialized
+    assert "keeps-tab" in content["headline"]
+    assert "\t" in content["headline"]
+    assert "\n" in sanitized.summary
+    assert "\r" in sanitized.body
+    assert "\r" in content["brief"]["key_takeaways"][1]
+
+
 def test_missing_openai_key_uses_friendly_message(monkeypatch):
     monkeypatch.setattr(story_generator_module, "env", lambda name, default=None: default)
     monkeypatch.setattr(story_generator_module, "openai_api_key_configured", lambda: False)
@@ -318,6 +376,7 @@ class FakeGenerationCursor:
                 version,
                 _story_id,
             ) = params
+            self.state["raw_generated_content_json"] = generated_content
             self.state["story"].update(
                 {
                     "canonical_headline": headline,
@@ -395,6 +454,33 @@ class StaticGenerator:
         )
 
 
+class ControlCharacterGenerator(StaticGenerator):
+    def generate(self, _payload):
+        return StoryGenerationOutput(
+            headline="Generated\x00 Headline",
+            slug="generated-headline",
+            summary="Generated\x01 summary with\tallowed tab",
+            body="Generated body with\nallowed newline",
+            deck="Generated\x08 deck",
+            brief={"intro": ["Brief\x0b paragraph"], "key_takeaways": ["Takeaway\x0c", "Return\rkept"]},
+            article={
+                "introduction": ["Article\x0e introduction"],
+                "sections": [{"heading": "Section\x1f heading", "body": ["Section\x7f body"]}],
+                "conclusion": ["Conclusion\x85 text"],
+            },
+            faq=[{"question": "Question\x00?", "answer": "Answer\x01."}],
+            pros=["Pro\x08"],
+            cons=["Con\x0b"],
+            external_resources=[{"label": "Source\x0c", "url": "https://example.com/source", "context": "Context\x1f"}],
+            seo_title="SEO\x7f",
+            seo_description="Description\x85",
+            tags=["tag\x00"],
+            image_prompts=["image\x01"],
+            social_snippets=["social\x08"],
+            generation_version="fake-v1",
+        )
+
+
 def generation_state():
     return {
         "story": story_fixture(generation_status="pending", body=None),
@@ -453,6 +539,31 @@ def test_generate_story_writes_structured_story_content(monkeypatch):
     assert state["story"]["generated_content"]["article"]["sections"][0]["heading"] == "Generated section"
     assert state["story"]["generated_content"]["external_resources"][0]["url"] == "https://example.com/source"
     assert state["story"]["slug"] == "remote-nursing-program-guide-a1b2c3d4"
+
+
+def test_generate_story_serializes_control_character_free_structured_content(monkeypatch):
+    state = generation_state()
+
+    @contextmanager
+    def fake_connect():
+        yield FakeGenerationConnection(state)
+
+    monkeypatch.setattr(story_generation_service, "connect", fake_connect)
+
+    result = story_generation_service.generate_story(7, generator=ControlCharacterGenerator())
+
+    assert result["status"] == "generated"
+    assert not has_illegal_control_chars(state["story"]["canonical_headline"])
+    assert not has_illegal_control_chars(state["story"]["summary"])
+    assert not has_illegal_control_chars(state["story"]["body"])
+    assert not has_illegal_control_chars(state["story"]["generated_content"])
+    assert "\\u0000" not in state["raw_generated_content_json"]
+    assert "\\u0001" not in state["raw_generated_content_json"]
+    assert "\\u007f" not in state["raw_generated_content_json"]
+    assert "\\u0085" not in state["raw_generated_content_json"]
+    assert "\t" in state["story"]["summary"]
+    assert "\n" in state["story"]["body"]
+    assert "\r" in state["story"]["generated_content"]["brief"]["key_takeaways"][1]
 
 
 def test_failed_generation_preserves_story(monkeypatch):

@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 from urllib.parse import urlparse
 
 import httpx
 
 from app.config import OPENAI_API_KEY_MESSAGE, env, openai_api_key_configured
+
+ILLEGAL_JSON_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -45,8 +47,30 @@ class StoryGenerationOutput:
     social_snippets: list[str] = field(default_factory=list)
     generation_version: str = "deterministic-test-double"
 
+    def sanitized(self) -> StoryGenerationOutput:
+        return replace(
+            self,
+            headline=sanitize_json_string(self.headline),
+            slug=sanitize_json_string(self.slug),
+            summary=sanitize_optional_json_string(self.summary),
+            body=sanitize_optional_json_string(self.body),
+            deck=sanitize_optional_json_string(self.deck),
+            brief=sanitize_json_strings(self.brief),
+            article=sanitize_json_strings(self.article),
+            faq=sanitize_json_strings(self.faq),
+            pros=sanitize_json_strings(self.pros),
+            cons=sanitize_json_strings(self.cons),
+            external_resources=sanitize_json_strings(self.external_resources),
+            seo_title=sanitize_optional_json_string(self.seo_title),
+            seo_description=sanitize_optional_json_string(self.seo_description),
+            tags=sanitize_json_strings(self.tags),
+            image_prompts=sanitize_json_strings(self.image_prompts),
+            social_snippets=sanitize_json_strings(self.social_snippets),
+            generation_version=sanitize_json_string(self.generation_version),
+        )
+
     def structured_content(self) -> dict[str, object]:
-        return {
+        return sanitize_json_strings({
             "headline": self.headline,
             "slug": self.slug,
             "deck": self.deck or self.summary or "",
@@ -61,7 +85,7 @@ class StoryGenerationOutput:
             "tags": self.tags,
             "image_prompts": self.image_prompts,
             "social_snippets": self.social_snippets,
-        }
+        })
 
 
 class StoryGenerator(Protocol):
@@ -73,12 +97,35 @@ class StoryGenerationError(RuntimeError):
     pass
 
 
+def sanitize_json_string(value: str) -> str:
+    return ILLEGAL_JSON_CONTROL_CHAR_RE.sub("", value)
+
+
+def sanitize_optional_json_string(value: str | None) -> str | None:
+    return sanitize_json_string(value) if value is not None else None
+
+
+def sanitize_json_strings(value: object) -> object:
+    if isinstance(value, str):
+        return sanitize_json_string(value)
+    if isinstance(value, list):
+        return [sanitize_json_strings(item) for item in value]
+    if isinstance(value, tuple):
+        return [sanitize_json_strings(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            sanitize_json_string(str(key)): sanitize_json_strings(item)
+            for key, item in value.items()
+        }
+    return value
+
+
 def _coerce_list(value: object, *, limit: int) -> list[str]:
     if not isinstance(value, list):
         return []
     result = []
     for item in value:
-        text = str(item).strip()
+        text = sanitize_json_string(str(item)).strip()
         if text:
             result.append(text[:240])
     return result[:limit]
@@ -89,7 +136,7 @@ def _coerce_text(value: object, *, limit: int = 12000) -> str | None:
         return None
     if isinstance(value, list):
         value = "\n\n".join(str(item).strip() for item in value if str(item).strip())
-    text = str(value).strip()
+    text = sanitize_json_string(str(value)).strip()
     return text[:limit] if text else None
 
 
