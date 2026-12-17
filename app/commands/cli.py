@@ -41,6 +41,19 @@ def main() -> None:
     reset = sub.add_parser("reset-data", help="Truncate Publisher Intelligence development data")
     reset.add_argument("--yes", action="store_true", help="Confirm destructive reset")
     reset.add_argument("--purge-vexulor", action="store_true", help="Also purge generated Vexulor public output")
+    crawl_url = sub.add_parser("crawl-url", help="Open one URL as a local visitor and print its ad stack")
+    crawl_url.add_argument("--url", required=True)
+    crawl_url.add_argument("--country", help="Two-letter country code, e.g. BR, AR, DE")
+    crawl_url.add_argument("--no-proxy", action="store_true", help="Skip the residential proxy")
+    crawl_url.add_argument("--observe", type=float, help="Seconds to watch the page (default PI_CRAWL_OBSERVE_SECONDS or 20)")
+    crawl_url.add_argument("--headed", action="store_true", help="Show the browser window")
+    crawl_url.add_argument("--save", action="store_true", help="Also store the crawl in the database")
+    crawl_landings = sub.add_parser("crawl-landings", help="Crawl an advertiser's known landing pages and store the ad stack")
+    crawl_landings.add_argument("--advertiser-id", required=True)
+    crawl_landings.add_argument("--country", help="Two-letter country code, e.g. BR, AR, DE")
+    crawl_landings.add_argument("--limit", type=int)
+    crawl_landings.add_argument("--include-inactive", action="store_true")
+    crawl_landings.add_argument("--no-proxy", action="store_true")
     serve = sub.add_parser("serve")
     serve.add_argument("--host", default=env("ADINTEL_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=int(env("ADINTEL_PORT", "8765") or "8765"))
@@ -64,6 +77,23 @@ def main() -> None:
             if not result["ok"]:
                 raise SystemExit(2)
             return
+        elif args.command == "crawl-url":
+            from app.crawler.landing_browser import LandingBrowser
+            from app.crawler.service import persist_crawl
+
+            with LandingBrowser(use_proxy=not args.no_proxy, observe_seconds=args.observe,
+                                headless=False if args.headed else None) as browser:
+                crawl = browser.crawl(args.url, country=args.country)
+            result = crawl.to_dict()
+            if args.save:
+                result["crawl_id"] = persist_crawl(crawl)
+        elif args.command == "crawl-landings":
+            from app.crawler.service import crawl_advertiser_landings
+
+            result = crawl_advertiser_landings(
+                args.advertiser_id, country=args.country, limit=args.limit,
+                active_only=not args.include_inactive, use_proxy=not args.no_proxy,
+            )
         elif args.command == "generate-pending-stories":
             result = generate_pending_stories(limit=args.limit)
         elif args.command == "generate-story":

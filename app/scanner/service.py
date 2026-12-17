@@ -11,10 +11,17 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse, urlunparse
 
+from app.config import env
 from app.db.connection import connect
 from app.intelligence.asset_selection import select_primary_assets
 from app.intelligence.campaign_engine import run_campaign_engine
-from app.intelligence.landing_content import capture_landing_content
+from app.crawler.service import (
+    cached_fetcher,
+    crawl_scan_landings,
+    default_country,
+    landing_crawl_enabled,
+)
+from app.intelligence.landing_content import capture_landing_content, default_fetcher
 from app.intelligence.story_engine import run_story_engine
 from app.intelligence.story_generation_service import generate_story_ids
 from app.intelligence.topic_engine import run_topic_engine
@@ -26,6 +33,7 @@ STAGES = [
     ("landing", "Landing URLs"),
     ("media_source", "Media sources"),
     ("asset_selection", "Asset selection"),
+    ("landing_crawl", "Landing crawl & ad stack"),
     ("landing_content", "Landing content"),
     ("story_engine", "Stories"),
     ("story_generation", "Story generation"),
@@ -36,6 +44,11 @@ STAGES = [
     ("campaign_engine", "Campaigns"),
     ("lifecycle", "Lifecycle"),
 ]
+
+def story_pipeline_enabled() -> bool:
+    """AI story writing and Vexulor publishing. Off unless PI_STORY_PIPELINE=1."""
+    return (env("PI_STORY_PIPELINE", "0") or "0").strip().lower() in {"1", "true", "yes", "on"}
+
 
 ADVERTISER_RE = re.compile(r"\bAR[0-9A-Za-z_-]{8,}\b")
 CREATIVE_PATH_RE = re.compile(r"/creative/(CR[0-9A-Za-z_-]{8,})(?:[/?#]|$)", re.IGNORECASE)
@@ -91,22 +104,41 @@ def _unwrap_destination(value: str) -> str:
     return candidate
 
 
-def _valid_landing(value: str) -> str:
+def _landing_pair(value: str) -> tuple[str, str]:
+    """Return (normalized, raw) for an advertiser destination, or ("", "").
+
+    ``raw`` is the destination after unwrapping Google's redirect wrappers but
+    before any cleaning, so utm_*, gclid, fbclid and feed/campaign parameters
+    survive for later analysis. ``normalized`` stays the stable identity key.
+    """
     unwrapped = _unwrap_destination(value)
     normalized = normalize_url(unwrapped) if unwrapped else ""
     if not normalized:
-        return ""
+        return "", ""
     host = urlparse(normalized).netloc
     if _is_google_interface_host(host):
-        return ""
-    return normalized
+        return "", ""
+    return normalized, unwrapped.strip()
+
+
+def _valid_landing(value: str) -> str:
+    return _landing_pair(value)[0]
 
 
 def _valid_creative_id(value: str) -> bool:
     return bool(re.fullmatch(r"CR[0-9A-Za-z_-]{8,}", value or "", re.IGNORECASE))
 
 
-def _extract_detail_evidence(detail: Any) -> tuple[list[str], list[str], str]:
+def _remember_raw(raw_by_landing: dict[str, str], normalized: str, raw: str) -> None:
+    # Keep the longest raw form seen: it carries the most tracking parameters.
+    current = raw_by_landing.get(normalized)
+    if raw and (current is None or len(raw) > len(current)):
+        raw_by_landing[normalized] = raw
+
+
+def _extract_detail_evidence(detail: Any, raw_by_landing: dict[str, str] | None = None) -> tuple[list[str], list[str], str]:
+    if raw_by_landing is None:
+        raw_by_landing = {}
     landing_candidates: set[str] = set()
     media_candidates: set[str] = set()
     format_hint = "image"
@@ -132,22 +164,24 @@ def _extract_detail_evidence(detail: Any) -> tuple[list[str], list[str], str]:
             for item in links:
                 label = " ".join(str(item.get(k) or "") for k in ("text", "aria", "title")).lower()
                 href = item.get("href") or ""
-                candidate = _valid_landing(href)
+                candidate, raw = _landing_pair(href)
                 if not candidate:
                     continue
                 # Prefer explicit CTA links. External advertiser links are accepted only when
                 # they are visibly interactive or open outside the transparency shell.
                 if any(term in label for term in CTA_TERMS) or item.get("target") == "_blank" or "nofollow" in (item.get("rel") or ""):
                     landing_candidates.add(candidate)
+                    _remember_raw(raw_by_landing, candidate, raw)
 
             attrs = frame.locator("[data-url],[data-href],[data-destination],[data-click-url]").evaluate_all(
                 """els => els.flatMap(e => ['data-url','data-href','data-destination','data-click-url']
                     .map(k => e.getAttribute(k)).filter(Boolean))"""
             )
             for value in attrs:
-                candidate = _valid_landing(value)
+                candidate, raw = _landing_pair(value)
                 if candidate:
                     landing_candidates.add(candidate)
+                    _remember_raw(raw_by_landing, candidate, raw)
 
             media = frame.locator("img[src],video[src],source[src]").evaluate_all(
                 """els => els.map(e => ({
@@ -296,10 +330,35 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 lambda: select_primary_assets(scan_id, advertiser_id),
                 lambda result: f"Selected primary assets for {result['completed']}/{result['total']} creatives",
             )
+            crawl_cache: dict = {}
+            crawl_country = default_country(options.region)
+            if landing_crawl_enabled():
+                warning_count += _run_downstream_stage(
+                    scan_id,
+                    "landing_crawl",
+                    lambda: crawl_scan_landings(
+                        scan_id,
+                        advertiser_id,
+                        country=crawl_country,
+                        cache=crawl_cache,
+                        progress=lambda done, total, failed: _stage(
+                            scan_id, "landing_crawl", total=total, completed=done, failed=failed,
+                            message=f"Crawled {done}/{total} landing pages as a {crawl_country or 'default'} visitor",
+                        ),
+                    ),
+                    lambda result: (
+                        f"Crawled {result['completed']}/{result['total']} landing pages "
+                        f"({result.get('country') or 'no country'}); {result['with_gpt']} with Ad Manager, "
+                        f"{result['with_prebid']} with Prebid, {result['with_bids']} with visible bids"
+                    ),
+                    non_blocking=True,
+                )
+            else:
+                _stage(scan_id, "landing_crawl", status="skipped", message="PI_LANDING_CRAWL is off")
             warning_count += _run_downstream_stage(
                 scan_id,
                 "landing_content",
-                lambda: capture_landing_content(scan_id, advertiser_id),
+                lambda: capture_landing_content(scan_id, advertiser_id, fetcher=cached_fetcher(crawl_cache, default_fetcher)),
                 lambda result: f"Captured content for {result['completed']}/{result['total']} landing pages",
             )
             warning_count += _run_downstream_stage(
@@ -311,37 +370,42 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                     f"{result['reused']} reused, {result['new']} new"
                 ),
             )
-            warning_count += _run_downstream_stage(
-                scan_id,
-                "story_generation",
-                lambda: _capture_result(
-                    story_generation_result,
-                    generate_story_ids(
-                        [int(story_id) for story_id in story_engine_result.get("new_story_ids", [])],
-                        require_api_key=False,
+            if story_pipeline_enabled():
+                warning_count += _run_downstream_stage(
+                    scan_id,
+                    "story_generation",
+                    lambda: _capture_result(
+                        story_generation_result,
+                        generate_story_ids(
+                            [int(story_id) for story_id in story_engine_result.get("new_story_ids", [])],
+                            require_api_key=False,
+                        ),
                     ),
-                ),
-                lambda result: _story_generation_message(result),
-                non_blocking=True,
-            )
-            warning_count += _run_downstream_stage(
-                scan_id,
-                "vexulor_publish",
-                lambda: publish_story_ids(
-                    [
-                        int(item["story_id"])
-                        for item in story_generation_result.get("stories", [])
-                        if item.get("status") in {"generated", "skipped"}
-                    ],
-                    commit_message=(
-                        "publish(scan): "
-                        f"run {scan_id} with "
-                        f"{sum(1 for item in story_generation_result.get('stories', []) if item.get('status') in {'generated', 'skipped'})} stories"
+                    lambda result: _story_generation_message(result),
+                    non_blocking=True,
+                )
+                warning_count += _run_downstream_stage(
+                    scan_id,
+                    "vexulor_publish",
+                    lambda: publish_story_ids(
+                        [
+                            int(item["story_id"])
+                            for item in story_generation_result.get("stories", [])
+                            if item.get("status") in {"generated", "skipped"}
+                        ],
+                        commit_message=(
+                            "publish(scan): "
+                            f"run {scan_id} with "
+                            f"{sum(1 for item in story_generation_result.get('stories', []) if item.get('status') in {'generated', 'skipped'})} stories"
+                        ),
                     ),
-                ),
-                lambda result: _vexulor_publish_message(result),
-                non_blocking=True,
-            )
+                    lambda result: _vexulor_publish_message(result),
+                    non_blocking=True,
+                )
+            else:
+                for key in ("story_generation", "vexulor_publish"):
+                    _stage(scan_id, key, status="skipped",
+                           message="Story writing and publishing are off (PI_STORY_PIPELINE=0)")
             for key in ("media_download", "video_intelligence"):
                 missing_processors.append(key)
                 _stage(scan_id, key, status="not_configured", total=0, completed=0,
@@ -359,7 +423,7 @@ def _run_scan(scan_id: int, options: ScanOptions) -> None:
                 lambda result: f"Derived {result['completed']} advertiser campaign families from {result.get('creatives', result['creative_links'])} creatives",
             )
         else:
-            for key in ("asset_selection", "landing_content", "story_engine", "story_generation", "vexulor_publish", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
+            for key in ("asset_selection", "landing_crawl", "landing_content", "story_engine", "story_generation", "vexulor_publish", "media_download", "video_intelligence", "topic_engine", "campaign_engine"):
                 _stage(scan_id, key, status="skipped", message="Downstream pipeline disabled for this scan")
         _update_lifecycle(scan_id, advertiser_id)
         final_status = "completed_with_warnings" if missing_processors or warning_count else "completed"
@@ -506,8 +570,10 @@ def _collect_live(advertiser_url: str, options: ScanOptions, scan_id: int) -> li
                 try:
                     detail.goto(record["detail_url"], wait_until="domcontentloaded", timeout=60000)
                     detail.wait_for_timeout(2200)
-                    landings, media, format_hint = _extract_detail_evidence(detail)
+                    raw_by_landing: dict[str, str] = {}
+                    landings, media, format_hint = _extract_detail_evidence(detail, raw_by_landing)
                     record["landing_urls"] = landings
+                    record["landing_raw_urls"] = raw_by_landing
                     record["media_urls"] = media
                     record["format"] = format_hint
                     if not landings:
@@ -558,17 +624,19 @@ def _persist_records(scan_id: int, advertiser_id: str, records: list[dict[str, A
             cur.execute("""INSERT INTO pi_v2_creative_observations(scan_run_id,advertiser_id,source_scan_id,creative_id,observed_at,detail_url,format,status)
                 VALUES(%s,%s,%s,%s,%s,%s,%s,'observed') ON CONFLICT DO NOTHING""",
                 (scan_id,advertiser_id,source_scan_id,cid,observed,record.get("detail_url"),record.get("format")))
+            raw_urls = record.get("landing_raw_urls") or {}
             for url in record.get("landing_urls", []):
                 key = landing_key(url); parsed = urlparse(url); unique_landing_urls.add(url)
+                raw_url = raw_urls.get(url) or url
                 cur.execute("""INSERT INTO pi_v2_landing_pages(advertiser_id,landing_key,normalized_url,original_url,domain,path,capture_status,first_seen_at,last_seen_at,total_observations,first_source_scan_id,last_source_scan_id)
                     VALUES(%s,%s,%s,%s,%s,%s,'captured',%s,%s,1,%s,%s)
                     ON CONFLICT(advertiser_id,landing_key) DO UPDATE SET original_url=EXCLUDED.original_url,last_seen_at=EXCLUDED.last_seen_at,
                     total_observations=pi_v2_landing_pages.total_observations+1,missing_consecutive_scans=0,latest_scan_status='observed',is_active=true,
                     last_source_scan_id=EXCLUDED.last_source_scan_id,updated_at=now()""",
-                    (advertiser_id,key,url,url,parsed.netloc,parsed.path,observed,observed,source_scan_id,source_scan_id))
+                    (advertiser_id,key,url,raw_url,parsed.netloc,parsed.path,observed,observed,source_scan_id,source_scan_id))
                 cur.execute("""INSERT INTO pi_v2_landing_observations(scan_run_id,advertiser_id,source_scan_id,landing_key,observed_at,observed_url,normalized_url,status)
                     VALUES(%s,%s,%s,%s,%s,%s,%s,'observed') ON CONFLICT DO NOTHING""",
-                    (scan_id,advertiser_id,source_scan_id,key,observed,url,url))
+                    (scan_id,advertiser_id,source_scan_id,key,observed,raw_url,url))
                 cur.execute("""INSERT INTO pi_v2_landing_creative_links(advertiser_id,landing_key,creative_id,first_seen_at,last_seen_at,observation_count)
                     VALUES(%s,%s,%s,%s,%s,1) ON CONFLICT(advertiser_id,landing_key,creative_id) DO UPDATE SET
                     last_seen_at=EXCLUDED.last_seen_at,observation_count=pi_v2_landing_creative_links.observation_count+1,is_active=true,updated_at=now()""",

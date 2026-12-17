@@ -1,3 +1,50 @@
+# Niche finder (branch `feature/niche-finder`)
+
+Goal: find the niches (topic × country) in Brazil, Argentina and Europe where operators keep buying traffic into pages that run high-paying Google Ad Manager display ads.
+
+This branch adds four things on top of Publisher Intelligence v2:
+
+1. **Raw ad URLs.** The scanner still uses the cleaned URL as the landing key, but now stores the destination with every parameter (`utm_*`, `gclid`, `fbclid`, sub IDs) in `original_url` and `observed_url`.
+2. **Browser landing crawl.** A new `landing_crawl` scan stage opens every landing page in Chromium as a mobile visitor from the scan's country (local language and timezone), through a residential proxy when one is configured. Media and fonts are blocked to save proxy traffic.
+3. **Redirect chains.** Every hop (HTTP redirects and JavaScript or meta redirects) is stored per crawl.
+4. **Ad-stack detection.** Per page: Google Ad Manager network codes, slots and refreshes; Prebid bidders and the CPM of every bid; AdSense client IDs; AdSense for Search / related-search units; sticky ad units; ad-tech vendors called; and the site's `ads.txt` (Google DIRECT publisher IDs often identify the operator across domains).
+
+Results go to `pi_v2_landing_crawls` (migration `009`). The landing-content stage now reads the HTML the browser saw, so content and topics come from the page a local visitor gets rather than a bot's view.
+
+Bid CPMs come from a visitor with no browsing history, so they are lower than real users get. Use them to compare niches, not as expected revenue. Pages using Ad Manager without Prebid show their ad stack but no prices.
+
+AI story writing and Vexulor publishing are off unless `PI_STORY_PIPELINE=1`.
+
+## Try it
+
+```bash
+python main.py migrate
+playwright install chromium
+
+# One page, as a Brazilian mobile visitor, without a proxy:
+python main.py crawl-url --url "https://example.com/article" --country BR --no-proxy
+
+# All known landing pages of one advertiser, as an Argentine visitor:
+python main.py crawl-landings --advertiser-id AR02962269884995600385 --country AR --limit 20
+```
+
+Scans launched from the frontend with Region `BR`, `AR` or an EU country code crawl as a visitor from that country. With Region `anywhere`, the crawl uses `PI_CRAWL_DEFAULT_COUNTRY`.
+
+Settings are listed at the end of `.env.example`. Deployment on Google Compute Engine: `docs/GCE_DEPLOYMENT.md`.
+
+## Useful query
+
+```sql
+SELECT country, final_domain, monetization, prebid_bidder_count, max_bid_cpm_usd, median_bid_cpm_usd,
+       refresh_detected, sticky_detected, ads_txt_google_direct, crawled_at
+FROM pi_v2_landing_crawls
+WHERE status = 'captured'
+ORDER BY median_bid_cpm_usd DESC NULLS LAST
+LIMIT 50;
+```
+
+---
+
 # Publisher Intelligence v2 Beta 1 — Scan Integration
 
 This build upgrades the canonical PostgreSQL Beta foundation with the first native operator frontend and live scan workflow.
