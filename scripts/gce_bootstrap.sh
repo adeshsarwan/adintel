@@ -17,6 +17,7 @@ if [ -f "$MARK" ]; then
   log "already installed; updating code and restarting"
   sudo -u adintel git -C "$APP_DIR" pull --ff-only origin "$BRANCH" || log "git pull failed; keeping current code"
   sudo -u adintel "$VENV/bin/pip" install -q -r "$APP_DIR/requirements.txt" || true
+  install -m 755 "$APP_DIR/scripts/adintel-set-password" "$APP_DIR/scripts/adintel-set-proxy" /usr/local/bin/ || true
   systemctl restart adintel
   exit 0
 fi
@@ -95,6 +96,7 @@ log "migrations"
 sudo -u adintel bash -c "cd '$APP_DIR' && '$VENV/bin/python' main.py migrate"
 
 install -m 755 "$APP_DIR/scripts/adintel-set-password" /usr/local/bin/adintel-set-password
+install -m 755 "$APP_DIR/scripts/adintel-set-proxy" /usr/local/bin/adintel-set-proxy
 
 cat > /etc/systemd/system/adintel.service <<UNIT
 [Unit]

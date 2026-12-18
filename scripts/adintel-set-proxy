@@ -1,0 +1,36 @@
+#!/bin/bash
+# Enter the residential proxy login for the crawler. Run on the VM: sudo adintel-set-proxy
+# Values are written only to /opt/adintel/app/.env (readable by the app user only).
+set -euo pipefail
+ENV_FILE=/opt/adintel/app/.env
+echo "Copy these from your proxy provider's dashboard (Decodo: Residential > Proxy setup)."
+read -r -p "Proxy endpoint, e.g. http://gate.decodo.com:7000 : " SERVER
+read -r -p "Proxy username: " USERNAME
+read -r -s -p "Proxy password (hidden): " PASSWORD; echo
+echo "Country targeting: how the provider writes the country into the username."
+echo "Use {username} for your username, {country} for the lowercase country code, {session} for a sticky session id."
+echo "Example shape (check your dashboard's exact format): user-{username}-country-{country}-session-{session}"
+read -r -p "Username template [{username}]: " TEMPLATE
+TEMPLATE=${TEMPLATE:-'{username}'}
+case "$SERVER" in http://*|https://*|socks5://*) ;; *) SERVER="http://$SERVER";; esac
+python3 - "$ENV_FILE" "$SERVER" "$USERNAME" "$PASSWORD" "$TEMPLATE" <<'PY'
+import sys
+path, server, user, password, template = sys.argv[1:6]
+values = {"PI_PROXY_SERVER": server, "PI_PROXY_USERNAME": user,
+          "PI_PROXY_PASSWORD": password, "PI_PROXY_USERNAME_TEMPLATE": template}
+lines = open(path).read().splitlines()
+seen = set()
+out = []
+for line in lines:
+    key = line.split("=", 1)[0]
+    if key in values:
+        out.append(f"{key}='{values[key]}'")
+        seen.add(key)
+    else:
+        out.append(line)
+out += [f"{k}='{v}'" for k, v in values.items() if k not in seen]
+open(path, "w").write("\n".join(out) + "\n")
+PY
+systemctl restart adintel
+echo "Saved. Test it with:"
+echo "  sudo -u adintel bash -c 'cd /opt/adintel/app && /opt/adintel/venv/bin/python main.py crawl-url --url https://www.uol.com.br --country BR --observe 8' | grep -E 'proxy_used|\"status\"|final_url'"
