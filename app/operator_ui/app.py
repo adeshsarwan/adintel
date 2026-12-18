@@ -244,6 +244,47 @@ def column_defs(kind: str):
         defs.append({"key": key, "label": label, "status": key in status_keys, "link_prefix": link_prefix})
     return defs
 
+def _run_url_crawl(url: str, country: str | None) -> None:
+    from app.crawler.landing_browser import LandingBrowser
+    from app.crawler.service import persist_crawl
+
+    try:
+        with LandingBrowser() as browser:
+            persist_crawl(browser.crawl(url, country=country))
+    except Exception as exc:  # surfaced through the failures list on the page
+        from app.crawler.landing_browser import CrawlResult
+
+        persist_crawl(CrawlResult(requested_url=url, country=country, device="", locale="", proxy_used=False,
+                                  status="failed", error=f"{type(exc).__name__}: {exc}"[:500]))
+
+
+@app.get("/intelligence/niches", response_class=HTMLResponse)
+def niches_page(request: Request, country: str = Query(""), niche: str = Query(""), queued: str = Query("")):
+    country = country.strip().upper()
+    return render(request, "niches.html", {
+        "country": country,
+        "niche": niche,
+        "queued": queued,
+        "countries": queries.niche_countries(),
+        "summary": queries.niche_summary(country),
+        "crawls": queries.niche_crawls(country, niche),
+        "failures": queries.recent_crawl_failures(),
+    })
+
+
+@app.post("/intelligence/niches/crawl")
+def niches_crawl(url: str = Form(...), country: str = Form("")):
+    import threading
+    from urllib.parse import urlparse as _urlparse
+
+    url = url.strip()
+    if _urlparse(url).scheme not in {"http", "https"} or not _urlparse(url).netloc:
+        raise HTTPException(422, "Enter a full http(s) URL")
+    code = country.strip().upper() or None
+    threading.Thread(target=_run_url_crawl, args=(url, code), daemon=True).start()
+    return RedirectResponse("/intelligence/niches?" + urlencode({"queued": url, "country": code or ""}), status_code=303)
+
+
 @app.get("/evidence/landing-pages", response_class=HTMLResponse)
 def landing_pages_page(
     request: Request,

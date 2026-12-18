@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Niches · Publisher Intelligence{% endblock %}
+{% macro money(v) %}{% if v is not none %}${{ '%.2f'|format(v|float) }}{% else %}<span class="muted">—</span>{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is not none %}{{ v|int }}%{% else %}<span class="muted">—</span>{% endif %}{% endmacro %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">DERIVED INTELLIGENCE</p><h1>Niches</h1>
+<p>Where operators keep buying traffic into pages with high-paying display ads. Bid CPMs come from a visitor with no browsing history, so they run lower than real users get: use them to compare niches, not as expected revenue.</p></div></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">CHECK ONE PAGE</p><h2>Crawl a URL</h2></div></div>
+<form method="post" action="/intelligence/niches/crawl" class="niche-form">
+  <input name="url" type="url" required placeholder="https://competitor-site.com/article" style="flex:1;min-width:280px">
+  <input name="country" maxlength="2" placeholder="BR" value="{{ country }}" style="width:70px" title="Two-letter country code">
+  <button class="primary" type="submit">Crawl</button>
+</form>
+{% if queued %}<p class="muted">Crawling {{ queued }} in the background. It takes about half a minute; reload this page to see it.</p>{% endif %}
+</section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">LATEST CRAWL PER PAGE</p><h2>Niche summary</h2></div>
+<form method="get" class="niche-filter"><select name="country" onchange="this.form.submit()"><option value="">All countries</option>
+{% for c in countries %}<option value="{{ c }}" {% if c == country %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></form></div>
+<div class="table-scroll"><table><thead><tr><th>Country</th><th>Niche</th><th>Operators</th><th>Domains</th><th>Pages</th><th>Longest ad (days)</th><th>Ad Manager</th><th>Prebid</th><th>Avg ad units</th><th>Refresh</th><th>Avg bidders</th><th>Median bid</th><th>Max bid</th></tr></thead><tbody>
+{% for r in summary %}<tr>
+<td>{{ r.country or '—' }}</td>
+<td><a href="/intelligence/niches?{{ {'country': r.country or '', 'niche': r.niche}|urlencode }}"><strong class="primary-object">{{ r.niche }}</strong></a></td>
+<td>{{ r.operators }}</td><td>{{ r.domains }}</td><td>{{ r.pages }}</td>
+<td>{{ r.longest_ad_days if r.longest_ad_days is not none else '—' }}</td>
+<td>{{ pct(r.pct_gam) }}</td><td>{{ pct(r.pct_prebid) }}</td>
+<td>{{ r.avg_ad_units if r.avg_ad_units is not none else '—' }}</td><td>{{ pct(r.pct_refresh) }}</td>
+<td>{{ r.avg_bidders if r.avg_bidders is not none else '—' }}</td>
+<td>{{ money(r.median_bid_usd) }}</td><td>{{ money(r.max_bid_usd) }}</td>
+</tr>{% else %}<tr><td colspan="13" class="empty">No crawls yet. Crawl a URL above, or run a scan with Region set to a country (BR, AR, DE…).</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">AD STACK PER PAGE</p><h2>Crawled pages{% if niche %} · {{ niche }}{% endif %}</h2></div>
+{% if niche %}<a class="clear-filters" href="/intelligence/niches?{{ {'country': country}|urlencode }}">Show all niches</a>{% endif %}<span class="status">{{ crawls|length }} pages</span></div>
+<div class="table-scroll"><table><thead><tr><th>Country</th><th>Domain</th><th>Niche</th><th>Earns through</th><th>GAM network</th><th>Bidders</th><th>Median bid</th><th>Max bid</th><th>Ad units</th><th>Refresh / sticky</th><th>ads.txt Google DIRECT</th><th>Longest ad (days)</th><th>Advertiser</th><th>Crawled</th></tr></thead><tbody>
+{% for r in crawls %}<tr>
+<td>{{ r.country or '—' }}{% if not r.proxy_used %} <span class="muted" title="Crawled without a proxy">(no proxy)</span>{% endif %}</td>
+<td class="url-cell"><a href="{{ r.final_url or r.requested_url }}" target="_blank" rel="noopener noreferrer" title="{{ r.final_url }}">{{ r.final_domain or r.requested_url }}</a>{% if r.redirect_hops %} <span class="muted">· {{ r.redirect_hops }} hop{{ 's' if r.redirect_hops != 1 }}</span>{% endif %}</td>
+<td>{{ r.niche }}</td>
+<td>{% for m in r.monetization %}<span class="status">{{ m|human_machine_label }}</span> {% else %}<span class="muted">none seen</span>{% endfor %}</td>
+<td>{{ r.gpt_network_codes|join(', ') or '—' }}</td>
+<td>{{ r.prebid_bidder_count if r.prebid_bidder_count else '—' }}</td>
+<td>{{ money(r.median_bid_cpm_usd) }}</td><td>{{ money(r.max_bid_cpm_usd) }}</td>
+<td>{{ r.ad_units_estimate if r.ad_units_estimate is not none else '—' }}</td>
+<td>{{ 'refresh' if r.refresh_detected }}{{ ' · ' if r.refresh_detected and r.sticky_detected }}{{ 'sticky' if r.sticky_detected }}{% if not r.refresh_detected and not r.sticky_detected %}<span class="muted">—</span>{% endif %}</td>
+<td class="meta-cell">{{ r.ads_txt_google_direct|join(', ') or '—' }}</td>
+<td>{{ r.ad_days if r.ad_days is not none else '—' }}</td>
+<td class="meta-cell">{% if r.advertiser_id %}<a href="/advertisers/{{ r.advertiser_id }}">{{ r.advertiser_id }}</a>{% else %}<span class="muted">manual</span>{% endif %}</td>
+<td>{{ r.crawled_at|human_datetime }}</td>
+</tr>{% else %}<tr><td colspan="14" class="empty">No crawled pages match.</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+{% if failures %}<section class="panel"><div class="panel-head"><div><p class="eyebrow">NEEDS A LOOK</p><h2>Recent failed crawls</h2></div></div>
+<div class="table-scroll"><table><thead><tr><th>Country</th><th>URL</th><th>Error</th><th>When</th></tr></thead><tbody>
+{% for f in failures %}<tr><td>{{ f.country or '—' }}</td><td class="url-cell">{{ f.requested_url }}</td><td>{{ f.error_message }}</td><td>{{ f.crawled_at|human_datetime }}</td></tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+{% endblock %}

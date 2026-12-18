@@ -437,3 +437,83 @@ def story_detail(story_id: int):
         (story_id,),
     )
     return story, landings, campaigns, creatives, fingerprints
+
+
+# --- Niche finder -----------------------------------------------------------
+
+_LATEST_CRAWLS_CTE = """
+WITH latest AS (
+  SELECT DISTINCT ON (COALESCE(c.advertiser_id, ''), COALESCE(c.landing_key, c.requested_url), COALESCE(c.country, ''))
+         c.*
+  FROM pi_v2_landing_crawls c
+  WHERE c.status = 'captured'
+  ORDER BY COALESCE(c.advertiser_id, ''), COALESCE(c.landing_key, c.requested_url), COALESCE(c.country, ''), c.crawled_at DESC
+), enriched AS (
+  SELECT l.*,
+         COALESCE(topic.canonical_title, l.page_title, l.final_domain, 'Unclassified') AS niche,
+         lp.first_seen_at AS landing_first_seen, lp.last_seen_at AS landing_last_seen,
+         ads.ad_days
+  FROM latest l
+  LEFT JOIN pi_v2_landing_pages lp ON lp.advertiser_id = l.advertiser_id AND lp.landing_key = l.landing_key
+  LEFT JOIN LATERAL (
+    SELECT t.canonical_title FROM pi_v2_topic_landing_links tl
+    JOIN pi_v2_topics t ON t.advertiser_id = tl.advertiser_id AND t.topic_key = tl.topic_key
+    WHERE tl.advertiser_id = l.advertiser_id AND tl.landing_key = l.landing_key
+    ORDER BY tl.confidence DESC, tl.last_seen_at DESC LIMIT 1
+  ) topic ON true
+  LEFT JOIN LATERAL (
+    SELECT MAX(COALESCE(cr.last_shown_at, cr.last_seen_at::date) - COALESCE(cr.first_shown_at, cr.first_seen_at::date)) AS ad_days
+    FROM pi_v2_landing_creative_links lcl
+    JOIN pi_v2_creatives cr ON cr.advertiser_id = lcl.advertiser_id AND cr.creative_id = lcl.creative_id
+    WHERE lcl.advertiser_id = l.advertiser_id AND lcl.landing_key = l.landing_key
+  ) ads ON true
+)
+"""
+
+
+def niche_countries() -> list[str]:
+    return [r["country"] for r in rows(
+        "SELECT DISTINCT country FROM pi_v2_landing_crawls WHERE country IS NOT NULL ORDER BY country")]
+
+
+def niche_summary(country: str = "") -> list[dict]:
+    where, params = ("WHERE country = %s", (country,)) if country else ("", ())
+    return rows(_LATEST_CRAWLS_CTE + f"""
+      SELECT country, niche,
+             COUNT(DISTINCT advertiser_id) AS operators,
+             COUNT(DISTINCT final_domain) AS domains,
+             COUNT(*) AS pages,
+             MAX(ad_days) AS longest_ad_days,
+             ROUND(100.0 * AVG(CASE WHEN 'google_ad_manager' = ANY(monetization) THEN 1 ELSE 0 END)) AS pct_gam,
+             ROUND(100.0 * AVG(CASE WHEN 'prebid' = ANY(monetization) THEN 1 ELSE 0 END)) AS pct_prebid,
+             ROUND(AVG(ad_units_estimate)::numeric, 1) AS avg_ad_units,
+             ROUND(100.0 * AVG(CASE WHEN refresh_detected THEN 1 ELSE 0 END)) AS pct_refresh,
+             ROUND(AVG(prebid_bidder_count)::numeric, 1) AS avg_bidders,
+             PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY median_bid_cpm_usd) AS median_bid_usd,
+             MAX(max_bid_cpm_usd) AS max_bid_usd,
+             MAX(crawled_at) AS last_crawled_at
+      FROM enriched {where}
+      GROUP BY country, niche
+      ORDER BY median_bid_usd DESC NULLS LAST, operators DESC, pages DESC
+      LIMIT 300""", params)
+
+
+def niche_crawls(country: str = "", niche: str = "") -> list[dict]:
+    clauses, params = ["1=1"], []
+    if country:
+        clauses.append("country = %s"); params.append(country)
+    if niche:
+        clauses.append("niche = %s"); params.append(niche)
+    return rows(_LATEST_CRAWLS_CTE + f"""
+      SELECT id, country, niche, advertiser_id, final_domain, final_url, requested_url, redirect_hops, monetization,
+             gpt_network_codes, prebid_bidder_count, prebid_bid_count, median_bid_cpm_usd, max_bid_cpm_usd,
+             ad_units_estimate, refresh_detected, sticky_detected, search_feed_detected, ads_txt_google_direct,
+             proxy_used, ad_days, crawled_at
+      FROM enriched WHERE {' AND '.join(clauses)}
+      ORDER BY median_bid_cpm_usd DESC NULLS LAST, crawled_at DESC
+      LIMIT 500""", tuple(params))
+
+
+def recent_crawl_failures(limit: int = 20) -> list[dict]:
+    return rows("""SELECT country, requested_url, error_message, crawled_at FROM pi_v2_landing_crawls
+                   WHERE status <> 'captured' ORDER BY crawled_at DESC LIMIT %s""", (limit,))
