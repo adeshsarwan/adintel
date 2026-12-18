@@ -115,7 +115,7 @@ COLLECT_JS = r"""
   out.scripts = Array.from(document.scripts).map(s => s.src).filter(Boolean).slice(0, 400);
   out.inline = Array.from(document.scripts).filter(s => !s.src).map(s => s.textContent || '').join('\n').slice(0, 300000);
   const adFrames = Array.from(document.querySelectorAll('iframe')).filter(f =>
-    /google_ads_iframe|aswift_|safeframe|doubleclick|googlesyndication|amazon-adsystem/i.test((f.id || '') + ' ' + (f.src || '') + ' ' + (f.name || '')));
+    /google_ads_iframe|aswift_|safeframe|doubleclick|googlesyndication|amazon-adsystem|syndicatedsearch|master-\d/i.test((f.id || '') + ' ' + (f.src || '') + ' ' + (f.name || '')));
   out.adFrames = adFrames.length;
   let sticky = 0;
   adFrames.forEach(f => {
@@ -140,6 +140,7 @@ AD_VENDORS: dict[str, str] = {
     "googletagservices.com": "Google Ad Manager",
     "securepubads.g.doubleclick.net": "Google Ad Manager",
     "googlesyndication.com": "Google AdSense/AdX",
+    "syndicatedsearch.goog": "Google AdSense for Search",
     "adtrafficquality.google": "Google ad quality",
     "amazon-adsystem.com": "Amazon (APS/TAM)",
     "adnxs.com": "Xandr",
@@ -181,11 +182,49 @@ AD_VENDORS: dict[str, str] = {
     "aniview.com": "Aniview",
 }
 
-AFS_SCRIPT_HINTS = ("google.com/adsense/search/ads.js", "google.com/afs/ads", "adsense/search/async-ads.js")
+AFS_SCRIPT_HINTS = ("google.com/adsense/search/ads.js", "google.com/afs/ads", "adsense/search/async-ads.js",
+                    "syndicatedsearch.goog")
 AFD_SCRIPT_HINTS = ("google.com/adsense/domains/caf.js",)
 _PUBID_RE = re.compile(r"""pubId['"]?\s*[:=]\s*['"]([A-Za-z0-9_-]{4,})['"]""")
 _CA_PUB_RE = re.compile(r"\bca-pub-\d{6,}\b")
 _GPT_NETWORK_RE = re.compile(r"^/(\d+)(?:,\d+)?/")
+
+
+_IU_PARTS_RE = re.compile(r"[?&]iu_parts=([^&]+)")
+_IU_RE = re.compile(r"[?&]iu=%2F(\d+)|[?&]iu=/(\d+)")
+_CLIENT_RE = re.compile(r"[?&]client=([A-Za-z0-9_-]+)")
+
+
+def summarize_ad_requests(urls: Iterable[str]) -> dict[str, Any]:
+    """What the page's ad calls reveal, even when the page hides its ad objects."""
+    from urllib.parse import unquote
+
+    gam_calls = 0
+    gam_networks: set[str] = set()
+    afs_calls = 0
+    afs_clients: set[str] = set()
+    adsense_calls = 0
+    for url in urls:
+        lower = url.lower()
+        if "/gampad/ads" in lower:
+            gam_calls += 1
+            m = _IU_PARTS_RE.search(url)
+            if m:
+                first = unquote(m.group(1)).split(",")[0]
+                if first.isdigit():
+                    gam_networks.add(first)
+            m = _IU_RE.search(url)
+            if m:
+                gam_networks.add(m.group(1) or m.group(2))
+        if "syndicatedsearch.goog" in lower or "/afs/ads" in lower or "/adsense/search/" in lower:
+            afs_calls += 1
+            m = _CLIENT_RE.search(url)
+            if m:
+                afs_clients.add(m.group(1))
+        if "pagead2.googlesyndication.com/pagead/ads" in lower or "googleads.g.doubleclick.net/pagead/ads" in lower:
+            adsense_calls += 1
+    return {"gam_ad_calls": gam_calls, "gam_networks": sorted(gam_networks),
+            "afs_calls": afs_calls, "afs_clients": sorted(afs_clients), "adsense_ad_calls": adsense_calls}
 
 
 def vendor_for_host(host: str) -> str | None:
@@ -238,8 +277,11 @@ def _merge_bids(raw: dict[str, Any]) -> list[dict[str, Any]]:
     return list(merged.values())
 
 
-def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] = ()) -> dict[str, Any]:
+def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] = (),
+                       ad_request_urls: Iterable[str] = ()) -> dict[str, Any]:
     raw = raw or {}
+    ad_urls = list(ad_request_urls)
+    requests_summary = summarize_ad_requests(ad_urls)
     hosts = sorted({h.lower() for h in request_hosts if h})
     scripts = [str(s) for s in raw.get("scripts") or []]
     inline = str(raw.get("inline") or "")
@@ -256,9 +298,11 @@ def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] 
             key = str(render.get("id") or render.get("path"))
             filled_by_slot[key] = filled_by_slot.get(key, 0) + 1
     refreshed_slots = sorted(slot for slot, count in filled_by_slot.items() if count > 1)
+    network_codes = sorted(set(network_codes) | set(requests_summary["gam_networks"]))
     gpt_summary = {
-        "present": bool(gpt.get("loaded") or slots or renders),
+        "present": bool(gpt.get("loaded") or slots or renders or requests_summary["gam_ad_calls"]),
         "network_codes": network_codes,
+        "ad_calls": requests_summary["gam_ad_calls"],
         "slot_count": len(slots),
         "ad_unit_paths": sorted({str(s.get("path")) for s in slots if s.get("path")})[:100],
         "renders": len(renders),
@@ -305,7 +349,7 @@ def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] 
     for source in scripts + [inline]:
         adsense_clients.update(_CA_PUB_RE.findall(source))
     adsense_summary = {
-        "present": adsense_script or bool(adsense_raw.get("units")),
+        "present": adsense_script or bool(adsense_raw.get("units")) or bool(requests_summary["adsense_ad_calls"]),
         "units": int(adsense_raw.get("units") or 0),
         "client_ids": sorted(adsense_clients),
     }
@@ -313,8 +357,9 @@ def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] 
     # AdSense for Search / related-search units (search feeds) and parking (AFD)
     afs_script = any(h in s for s in scripts for h in AFS_SCRIPT_HINTS)
     afs_summary = {
-        "present": afs_script or "_googCsa" in inline,
-        "pub_ids": sorted(set(_PUBID_RE.findall(inline))),
+        "present": afs_script or "_googCsa" in inline or bool(requests_summary["afs_calls"]),
+        "pub_ids": sorted(set(_PUBID_RE.findall(inline)) | set(requests_summary["afs_clients"])),
+        "ad_calls": requests_summary["afs_calls"],
         "related_search_blocks": int(raw.get("relatedSearchBlocks") or 0),
         "parking_caf": any(h in s for s in scripts for h in AFD_SCRIPT_HINTS),
     }
@@ -362,6 +407,8 @@ def summarize_ad_stack(raw: dict[str, Any] | None, request_hosts: Iterable[str] 
             "refresh_detected": gpt_summary["refresh_detected"],
         },
         "third_party_hosts": len(hosts),
+        "third_party_host_list": hosts[:150],
+        "ad_requests_sample": [u[:400] for u in ad_urls[:40]],
     }
 
 

@@ -127,3 +127,17 @@ def test_scan_pipeline_contract():
     assert "cached_fetcher(crawl_cache, default_fetcher)" in source
     assert 'env("PI_STORY_PIPELINE", "0")' in source
     assert (ROOT / "migrations/009_landing_crawl_ad_stack.sql").exists()
+
+
+def test_ad_requests_reveal_gam_and_afs():
+    from app.crawler.ad_stack import summarize_ad_stack
+    urls = [
+        "https://securepubads.g.doubleclick.net/gampad/ads?iu_parts=22334455%2Csite%2Ctop&prev_iu_szs=300x250",
+        "https://securepubads.g.doubleclick.net/gampad/ads?iu_parts=22334455%2Csite%2Ctop&prev_iu_szs=300x250",
+        "https://syndicatedsearch.goog/afs/ads?client=partner-pub-9876543210&r=m&type=3",
+    ]
+    stack = summarize_ad_stack({"gpt": {"loaded": True, "slots": []}}, ["syndicatedsearch.goog"], urls)
+    assert stack["gpt"]["network_codes"] == ["22334455"] and stack["gpt"]["ad_calls"] == 2
+    assert stack["search_feed"]["present"] and stack["search_feed"]["pub_ids"] == ["partner-pub-9876543210"]
+    assert "search_feed_afs" in stack["monetization"]
+    assert stack["vendors"] == {"Google AdSense for Search": 1}

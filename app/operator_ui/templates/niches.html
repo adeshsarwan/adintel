@@ -36,7 +36,7 @@
 
 <section class="panel"><div class="panel-head"><div><p class="eyebrow">AD STACK PER PAGE</p><h2>Crawled pages{% if niche %} · {{ niche }}{% endif %}</h2></div>
 {% if niche %}<a class="clear-filters" href="/intelligence/niches?{{ {'country': country}|urlencode }}">Show all niches</a>{% endif %}<span class="status">{{ crawls|length }} pages</span></div>
-<div class="table-scroll"><table><thead><tr><th>Country</th><th>Domain</th><th>Niche</th><th>Earns through</th><th>GAM network</th><th>Bidders</th><th>Median bid</th><th>Max bid</th><th>Ad units</th><th>Refresh / sticky</th><th>ads.txt Google DIRECT</th><th>Longest ad (days)</th><th>Advertiser</th><th>Crawled</th></tr></thead><tbody>
+<div class="table-scroll"><table><thead><tr><th>Country</th><th>Domain</th><th>Niche</th><th>Earns through</th><th>GAM network</th><th>Bidders</th><th>Median bid</th><th>Max bid</th><th>Ad units</th><th>Refresh / sticky</th><th>ads.txt Google DIRECT</th><th>Longest ad (days)</th><th>Advertiser</th><th>Crawled (details)</th></tr></thead><tbody>
 {% for r in crawls %}<tr>
 <td>{{ r.country or '—' }}{% if not r.proxy_used %} <span class="muted" title="Crawled without a proxy">(no proxy)</span>{% endif %}</td>
 <td class="url-cell"><a href="{{ r.final_url or r.requested_url }}" target="_blank" rel="noopener noreferrer" title="{{ r.final_url }}">{{ r.final_domain or r.requested_url }}</a>{% if r.redirect_hops %} <span class="muted">· {{ r.redirect_hops }} hop{{ 's' if r.redirect_hops != 1 }}</span>{% endif %}</td>
@@ -50,7 +50,7 @@
 <td class="meta-cell">{{ r.ads_txt_google_direct|join(', ') or '—' }}</td>
 <td>{{ r.ad_days if r.ad_days is not none else '—' }}</td>
 <td class="meta-cell">{% if r.advertiser_id %}<a href="/advertisers/{{ r.advertiser_id }}">{{ r.advertiser_id }}</a>{% else %}<span class="muted">manual</span>{% endif %}</td>
-<td>{{ r.crawled_at|human_datetime }}</td>
+<td><a href="/intelligence/niches/crawl/{{ r.id }}">{{ r.crawled_at|human_datetime }}</a></td>
 </tr>{% else %}<tr><td colspan="14" class="empty">No crawled pages match.</td></tr>{% endfor %}
 </tbody></table></div></section>
 

@@ -282,6 +282,14 @@ def niches_page(request: Request, country: str = Query(""), niche: str = Query("
     })
 
 
+@app.get("/intelligence/niches/crawl/{crawl_id}", response_class=HTMLResponse)
+def niche_crawl_detail(request: Request, crawl_id: int):
+    crawl = queries.crawl_detail(crawl_id)
+    if not crawl:
+        raise HTTPException(404, "Crawl not found")
+    return render(request, "niche_crawl.html", {"c": crawl, "stack": crawl.get("ad_stack") or {}, "ads_txt": crawl.get("ads_txt") or {}})
+
+
 @app.post("/intelligence/niches/crawl")
 def niches_crawl(url: str = Form(...), country: str = Form("")):
     import threading

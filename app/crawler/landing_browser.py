@@ -7,7 +7,9 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.config import env
-from app.crawler.ad_stack import COLLECT_JS, PROBE_JS, host_of, parse_ads_txt, summarize_ad_stack
+from app.crawler.ad_stack import COLLECT_JS, PROBE_JS, host_of, parse_ads_txt, summarize_ad_stack, vendor_for_host
+
+AD_URL_HINTS = ("/gampad/", "/pagead/", "/adsense/", "/afs/", "syndicatedsearch.goog", "prebid", "/openrtb", "/bid")
 from app.crawler.profiles import ProxySettings, profile_for, proxy_for
 
 BLOCKED_RESOURCE_TYPES = {"image", "media", "font"}
@@ -115,6 +117,7 @@ class LandingBrowser:
             page = context.new_page()
             hops: list[dict[str, Any]] = []
             hosts: set[str] = set()
+            ad_urls: list[str] = []
             request_count = 0
 
             def on_request(request: Any) -> None:
@@ -123,6 +126,8 @@ class LandingBrowser:
                 host = host_of(request.url)
                 if host:
                     hosts.add(host)
+                    if len(ad_urls) < 400 and (vendor_for_host(host) or any(h in request.url for h in AD_URL_HINTS)):
+                        ad_urls.append(request.url)
                 try:
                     if request.is_navigation_request() and request.frame == page.main_frame:
                         hops.append({"url": request.url, "status": None, "_req": request})
@@ -166,7 +171,7 @@ class LandingBrowser:
             result.http_status = next((h["status"] for h in reversed(result.redirect_chain) if h.get("status")), None)
             result.request_count = request_count
             first_party = host_of(result.final_url or url)
-            result.ad_stack = summarize_ad_stack(raw, (h for h in hosts if h != first_party))
+            result.ad_stack = summarize_ad_stack(raw, (h for h in hosts if h != first_party), ad_urls)
             result.ads_txt = self._fetch_ads_txt(context, result.final_url or url)
             result.status = "captured" if (result.http_status or 200) < 400 else "failed"
             if result.status == "failed":

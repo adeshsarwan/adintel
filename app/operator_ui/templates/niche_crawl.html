@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Crawl {{ c.id }} · Niches{% endblock %}
+{% macro yes(v) %}{% if v %}yes{% elif v is none %}<span class="muted">—</span>{% else %}no{% endif %}{% endmacro %}
+{% block content %}
+<section class="page-head"><div><p class="eyebrow">CRAWL DETAIL</p><h1>{{ c.final_domain or c.requested_url }}</h1>
+<p>{{ c.page_title or '' }}</p></div><a class="secondary" href="/intelligence/niches">← Niches</a></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">VISIT</p><h2>How the page was loaded</h2></div><span class="status {{ c.status }}">{{ c.status }}</span></div>
+<table><tbody>
+<tr><th>Country / locale</th><td>{{ c.country or '—' }} · {{ c.locale or '—' }} · {{ c.device or '—' }}</td></tr>
+<tr><th>Residential proxy</th><td>{{ yes(c.proxy_used) }}</td></tr>
+<tr><th>Requested URL</th><td class="mono">{{ c.requested_url }}</td></tr>
+<tr><th>Final URL</th><td class="mono">{{ c.final_url or '—' }}</td></tr>
+<tr><th>HTTP status · requests · time</th><td>{{ c.http_status or '—' }} · {{ c.request_count or 0 }} requests · {{ ((c.elapsed_ms or 0) / 1000)|round(1) }} s</td></tr>
+{% if c.error_message %}<tr><th>Error</th><td>{{ c.error_message }}</td></tr>{% endif %}
+<tr><th>Crawled</th><td>{{ c.crawled_at|human_datetime }}</td></tr>
+</tbody></table></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">ROUTE</p><h2>Redirect chain</h2></div></div>
+<table><thead><tr><th>#</th><th>Type</th><th>Status</th><th>URL</th></tr></thead><tbody>
+{% for hop in c.redirect_chain %}<tr><td>{{ loop.index }}</td><td>{{ hop.type|human_machine_label }}</td><td>{{ hop.status or '—' }}</td><td class="mono">{{ hop.url }}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No hops recorded.</td></tr>{% endfor %}
+</tbody></table></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">MONETIZATION</p><h2>Ad stack</h2></div>
+<span>{% for m in stack.monetization or [] %}<span class="status">{{ m|human_machine_label }}</span> {% else %}<span class="muted">nothing detected</span>{% endfor %}</span></div>
+{% set g = stack.gpt or {} %}{% set pb = stack.prebid or {} %}{% set sf = stack.search_feed or {} %}{% set al = stack.ad_load or {} %}{% set ads = stack.adsense or {} %}
+<table><tbody>
+<tr><th>Google Ad Manager</th><td>{{ yes(g.present) }} · network {{ (g.network_codes or [])|join(', ') or '—' }} · {{ g.slot_count or 0 }} slots · {{ g.ad_calls or 0 }} ad calls · {{ g.filled_renders or 0 }} filled renders{% if g.refresh_detected %} · refresh on {{ g.refreshed_slots|join(', ') }}{% endif %}</td></tr>
+<tr><th>Ad unit paths</th><td class="mono">{{ (g.ad_unit_paths or [])|join(' · ') or '—' }}</td></tr>
+<tr><th>Prebid</th><td>{{ yes(pb.present) }} · {{ pb.bidder_count or 0 }} bidders · {{ (pb.usd_cpm or {}).count or 0 }} USD bids · median {{ (pb.usd_cpm or {}).median if (pb.usd_cpm or {}).median is not none else '—' }} · max {{ (pb.usd_cpm or {}).max if (pb.usd_cpm or {}).max is not none else '—' }}</td></tr>
+<tr><th>Bidders configured</th><td>{{ (pb.bidders_configured or [])|join(', ') or '—' }}</td></tr>
+<tr><th>AdSense (display)</th><td>{{ yes(ads.present) }} · {{ ads.units or 0 }} units · {{ (ads.client_ids or [])|join(', ') or '—' }}</td></tr>
+<tr><th>Search feed (AdSense for Search / RSOC)</th><td>{{ yes(sf.present) }} · {{ sf.ad_calls or 0 }} calls · client/pub {{ (sf.pub_ids or [])|join(', ') or '—' }} · {{ sf.related_search_blocks or 0 }} related-search blocks{% if sf.parking_caf %} · parking{% endif %}</td></tr>
+<tr><th>Ad load</th><td>{{ al.ad_units_estimate or 0 }} ad units · {{ al.ad_iframes or 0 }} ad frames · sticky {{ yes(al.sticky_detected) }} · refresh {{ yes(al.refresh_detected) }}</td></tr>
+<tr><th>Ad-tech vendors called</th><td>{% for v, n in (stack.vendors or {}).items() %}{{ v }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td></tr>
+</tbody></table></section>
+
+{% if pb.bids %}<section class="panel"><div class="panel-head"><div><p class="eyebrow">PREBID</p><h2>Bids seen</h2></div></div>
+<table><thead><tr><th>Bidder</th><th>CPM</th><th>Currency</th><th>Ad unit</th><th>Size</th></tr></thead><tbody>
+{% for b in pb.bids %}<tr><td>{{ b.bidder }}</td><td>{{ b.cpm }}</td><td>{{ b.currency }}</td><td class="mono">{{ b.unit }}</td><td>{{ b.size }}</td></tr>{% endfor %}
+</tbody></table></section>{% endif %}
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">OWNERSHIP CLUES</p><h2>ads.txt</h2></div></div>
+<table><tbody>
+<tr><th>Found</th><td>{{ yes(ads_txt.found) }} {% if ads_txt.url %}· <span class="mono">{{ ads_txt.url }}</span>{% endif %}</td></tr>
+<tr><th>Google DIRECT publisher IDs</th><td>{{ (ads_txt.google_direct_pub_ids or [])|join(', ') or '—' }}</td></tr>
+<tr><th>Lines · direct · reseller</th><td>{{ ads_txt.lines or 0 }} · {{ ads_txt.direct or 0 }} · {{ ads_txt.reseller or 0 }}</td></tr>
+<tr><th>Owner / manager domain</th><td>{{ ads_txt.ownerdomain or '—' }} / {{ ads_txt.managerdomain or '—' }}</td></tr>
+</tbody></table></section>
+
+<section class="panel"><div class="panel-head"><div><p class="eyebrow">RAW</p><h2>Ad requests seen (sample)</h2></div></div>
+<div class="table-scroll"><table><tbody>{% for u in stack.ad_requests_sample or [] %}<tr><td class="mono" style="max-width:none">{{ u }}</td></tr>{% else %}<tr><td class="empty">None recorded (crawls before this version did not keep them).</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Third-party hosts: {{ (stack.third_party_host_list or [])|join(', ') or '—' }}</p></section>
+{% endblock %}

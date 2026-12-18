@@ -517,3 +517,7 @@ def niche_crawls(country: str = "", niche: str = "") -> list[dict]:
 def recent_crawl_failures(limit: int = 20) -> list[dict]:
     return rows("""SELECT country, requested_url, error_message, crawled_at FROM pi_v2_landing_crawls
                    WHERE status <> 'captured' ORDER BY crawled_at DESC LIMIT %s""", (limit,))
+
+
+def crawl_detail(crawl_id: int):
+    return one("SELECT * FROM pi_v2_landing_crawls WHERE id=%s", (crawl_id,))
