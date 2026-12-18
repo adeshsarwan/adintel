@@ -9,10 +9,13 @@
 <section class="panel"><div class="panel-head"><div><p class="eyebrow">CHECK ONE PAGE</p><h2>Crawl a URL</h2></div></div>
 <form method="post" action="/intelligence/niches/crawl" class="niche-form">
   <input name="url" type="url" required placeholder="https://competitor-site.com/article" style="flex:1;min-width:280px">
-  <input name="country" maxlength="2" placeholder="BR" value="{{ country }}" style="width:70px" title="Two-letter country code">
+  <select name="country" title="Visit the page as a visitor from this country">
+    {% for code, label in crawl_countries %}<option value="{{ code }}" {% if code == (country or 'BR') %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
   <button class="primary" type="submit">Crawl</button>
 </form>
-{% if queued %}<p class="muted">Crawling {{ queued }} in the background. It takes about half a minute; reload this page to see it.</p>{% endif %}
+{% if queued %}<p class="muted">Crawling {{ queued }}{% if country %} as a visitor from {{ country }}{% endif %} in the background. It takes about half a minute; reload this page to see it.</p>{% endif %}
+<p class="muted">Proxy: {% if proxy_configured %}configured — visits come from a residential IP in the chosen country.{% else %}<strong>not configured</strong> — visits come from the server in Singapore. Run <code>sudo adintel-set-proxy</code> on the VM.{% endif %}</p>
 </section>
 
 <section class="panel"><div class="panel-head"><div><p class="eyebrow">LATEST CRAWL PER PAGE</p><h2>Niche summary</h2></div>

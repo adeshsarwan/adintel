@@ -20,6 +20,7 @@ from app.operator_ui.auth import (
 )
 from app.operator_ui.formatters import count_label, human_datetime, human_machine_label
 from app.scanner.service import ScanOptions, parse_advertiser, start_scan
+from app.crawler.profiles import proxy_for
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="Publisher Intelligence v2")
@@ -244,6 +245,13 @@ def column_defs(kind: str):
         defs.append({"key": key, "label": label, "status": key in status_keys, "link_prefix": link_prefix})
     return defs
 
+CRAWL_COUNTRY_CHOICES = [
+    ("BR", "Brazil"), ("AR", "Argentina"), ("DE", "Germany"), ("ES", "Spain"), ("FR", "France"),
+    ("IT", "Italy"), ("PT", "Portugal"), ("NL", "Netherlands"), ("PL", "Poland"), ("RO", "Romania"),
+    ("AT", "Austria"), ("BE", "Belgium"), ("GB", "United Kingdom"), ("IE", "Ireland"), ("SE", "Sweden"),
+]
+
+
 def _run_url_crawl(url: str, country: str | None) -> None:
     from app.crawler.landing_browser import LandingBrowser
     from app.crawler.service import persist_crawl
@@ -269,6 +277,8 @@ def niches_page(request: Request, country: str = Query(""), niche: str = Query("
         "summary": queries.niche_summary(country),
         "crawls": queries.niche_crawls(country, niche),
         "failures": queries.recent_crawl_failures(),
+        "crawl_countries": CRAWL_COUNTRY_CHOICES,
+        "proxy_configured": proxy_for("BR") is not None,
     })
 
 
